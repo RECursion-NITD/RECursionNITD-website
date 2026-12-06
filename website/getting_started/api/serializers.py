@@ -8,10 +8,19 @@ from getting_started.models import (
     Link,
 )
 
+
 class SubTopicSerializer(serializers.ModelSerializer):
+    problem_count = serializers.SerializerMethodField()
+
     class Meta:
         model = SubTopic
-        fields = ['id','sub_topic']
+        fields = ['id', 'sub_topic', 'problem_count']
+
+    def get_problem_count(self, obj):
+        if hasattr(obj, '_problem_count'):
+            return obj._problem_count
+        return obj.problems.filter(is_published=True).count()
+
 
 class TopicSerializer(serializers.ModelSerializer):
     subtopic = SubTopicSerializer(
@@ -19,9 +28,16 @@ class TopicSerializer(serializers.ModelSerializer):
         many=True,
         read_only=True
     )
+    problem_count = serializers.SerializerMethodField()
+
     class Meta:
         model = Topic
-        fields = ['Topic_title','subtopic']
+        fields = ['id', 'Topic_title', 'subtopic', 'problem_count']
+
+    def get_problem_count(self, obj):
+        if hasattr(obj, '_problem_count'):
+            return obj._problem_count
+        return obj.problems.filter(is_published=True).count()
 
 class LevelSerializer(serializers.ModelSerializer):
     topic = TopicSerializer(
@@ -65,9 +81,21 @@ class SubTopicContentSerializer(serializers.ModelSerializer):
         many=True,
         read_only=True
     )
+    topic_title = serializers.CharField(source='topic.Topic_title', read_only=True, allow_null=True)
+    level_number = serializers.IntegerField(source='level.Number', read_only=True, allow_null=True)
+    level_title = serializers.CharField(source='level.Level_title', read_only=True, allow_null=True)
+    problems = serializers.SerializerMethodField()
+
     class Meta:
         model = SubTopic
         fields = "__all__"
+
+    def get_problems(self, obj):
+        from coding.api.serializers import ProblemListSerializer
+        qs = obj.problems.filter(is_published=True).select_related('level', 'topic', 'subtopic').order_by('order', 'id')
+        if not qs.exists() and obj.topic_id:
+            qs = obj.topic.problems.filter(is_published=True).select_related('level', 'topic', 'subtopic').order_by('order', 'id')
+        return ProblemListSerializer(qs, many=True, context=self.context).data
 
 
 

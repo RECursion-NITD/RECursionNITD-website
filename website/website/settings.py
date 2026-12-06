@@ -89,6 +89,7 @@ INSTALLED_APPS = [
     'rest_framework_simplejwt.token_blacklist',
     'url_shortener',
     'leaderboard.apps.LeaderboardConfig',
+    'coding.apps.CodingConfig',
 ]
 
 MIDDLEWARE = [
