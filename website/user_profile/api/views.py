@@ -64,12 +64,19 @@ class MyTokenObtainPairSerializer(TokenObtainPairSerializer):
 class LoginWithGoogleView(APIView):
 
     def _allowed_client_ids(self):
-        allowed_client_ids = {
+        raw_ids = {
             getattr(settings, "GOOGLE_ANDROID_CLIENT_ID", None),
             getattr(settings, "GOOGLE_WEB_CLIENT_ID", None),
+            getattr(settings, "GOOGLE_CLIENT_ID", None),
             getattr(settings, "SOCIAL_AUTH_GOOGLE_OAUTH2_KEY", None),
         }
-        return {client_id for client_id in allowed_client_ids if client_id}
+        cleaned = set()
+        for cid in raw_ids:
+            if cid and isinstance(cid, str):
+                val = cid.strip().replace("https://", "").replace("http://", "")
+                if val:
+                    cleaned.add(val)
+        return cleaned
 
     def _is_allowed_email_domain(self, email):
         domains = os.getenv("SOCIAL_AUTH_GOOGLE_OAUTH2_WHITELISTED_DOMAINS", "")
@@ -80,9 +87,8 @@ class LoginWithGoogleView(APIView):
         email_domain = email.split("@")[-1].lower() if email and "@" in email else ""
         return email_domain in allowed_domains
 
-    def generate_token(self,user):
+    def generate_token(self, user):
         refresh = RefreshToken.for_user(user)
-
         refresh['email'] = user.email
 
         return {
@@ -102,20 +108,31 @@ class LoginWithGoogleView(APIView):
                     "Authorization": f"Bearer {access_token}",
                     "Content-Type": "application/json",
                 }
-                token_info = requests.get(
+                token_resp = requests.get(
                     "https://www.googleapis.com/oauth2/v2/tokeninfo",
                     params={"access_token": access_token},
                     timeout=10,
-                ).json()
+                )
+                token_info = token_resp.json()
 
-                if 'error' in token_info:
+                if token_resp.status_code != 200 or 'error' in token_info or 'error_description' in token_info:
                     print(f"Google API Error: {token_info}")
                     return Response(data={'response': 'Invalid token from Google'}, status=400)
 
-                issued_to = token_info.get('issued_to')
+                issued_to = token_info.get('issued_to') or token_info.get('azp') or token_info.get('aud')
+                if not issued_to:
+                    v3_resp = requests.get(
+                        "https://oauth2.googleapis.com/tokeninfo",
+                        params={"access_token": access_token},
+                        timeout=10,
+                    )
+                    if v3_resp.status_code == 200:
+                        v3_info = v3_resp.json()
+                        issued_to = v3_info.get('azp') or v3_info.get('aud')
+
                 if client_id and client_id not in allowed_client_ids:
                     return Response(data={'response': 'Unauthorized client_id'}, status=401)
-                
+
                 # Validate token's issued_to (must match one of allowed client IDs)
                 if not issued_to or issued_to not in allowed_client_ids:
                     print(f"Client ID mismatch. Token issued_to={issued_to}. Allowed: {allowed_client_ids}")
@@ -132,30 +149,27 @@ class LoginWithGoogleView(APIView):
                     return Response(data={'response': 'Failed to fetch user information'}, status=400)
 
             elif id_token:
-                token_info = requests.get(
+                token_resp = requests.get(
                     "https://oauth2.googleapis.com/tokeninfo",
                     params={"id_token": id_token},
                     timeout=10,
-                ).json()
+                )
+                token_info = token_resp.json()
 
-                if 'error' in token_info:
+                if token_resp.status_code != 200 or 'error' in token_info or 'error_description' in token_info:
                     error_desc = token_info.get('error_description', token_info.get('error', 'Unknown error'))
                     return Response(data={'response': f'Invalid id token: {error_desc}'}, status=400)
 
-                # Check both 'azp' (Authorized Party - who token was issued to)
-                # and 'aud' (Audience - who it's for) since Flutter sends Android OAuth tokens
                 azp = token_info.get('azp')
                 aud = token_info.get('aud')
-                
-                # Validate provided client_id if given
+
                 if client_id and client_id not in allowed_client_ids:
                     print(f"Provided client_id not in allowed list. Got: {client_id}")
                     return Response(data={'response': 'Unauthorized client_id'}, status=401)
-                
-                # Accept if EITHER azp OR aud is in allowed list
+
                 if azp not in allowed_client_ids and aud not in allowed_client_ids:
                     print(f"Client ID mismatch. Token aud={aud}, azp={azp}. Allowed: {allowed_client_ids}")
-                    return Response(data={'response': f'Unauthorized - Client ID mismatch'}, status=401)
+                    return Response(data={'response': 'Unauthorized - Client ID mismatch'}, status=401)
 
                 user_info = {
                     'email': token_info.get('email'),
@@ -167,47 +181,52 @@ class LoginWithGoogleView(APIView):
             else:
                 return Response(data={'response': 'Token missing'}, status=400)
 
-            email = user_info.get('email')
+            email = (user_info.get('email') or '').strip()
             if not email:
                 return Response(data={'response': 'Email missing from Google token'}, status=400)
 
             if not self._is_allowed_email_domain(email):
                 return Response(data={'response': 'Unauthorized email domain'}, status=401)
 
+            first_name = (user_info.get('name') or '')[:150]
+            last_name = (user_info.get('given_name') or '')[:150]
+
             try:
-                try:
-                    user = User.objects.get(email=email)
+                user = User.objects.filter(email__iexact=email).order_by('id').first()
+                if user is not None:
                     created = False
-                except User.DoesNotExist:
-                    base_username = email.split('@')[0]
+                    user.first_name = first_name or user.first_name
+                    user.last_name = last_name or user.last_name
+                    user.save(update_fields=['first_name', 'last_name'])
+                else:
+                    base_username = (email.split('@')[0] or 'user')[:140]
                     username = base_username
                     counter = 1
                     while User.objects.filter(username=username).exists():
                         username = f"{base_username}{counter}"
                         counter += 1
-                    
+
                     user = User.objects.create(
                         username=username,
                         email=email,
-                        first_name=user_info.get('name', ''),
-                        last_name=user_info.get('given_name', '')
+                        first_name=first_name,
+                        last_name=last_name,
                     )
                     created = True
 
-                if not created:
-                    user.first_name = user_info.get('name', user.first_name)
-                    user.last_name = user_info.get('given_name', user.last_name)
-                    user.save(update_fields=['first_name', 'last_name'])
-
+                profile, _ = Profile.objects.get_or_create(user=user)
                 if created:
                     try:
-                        profile = user.profile
-                        profile.name = user_info.get('name', '')
+                        profile.name = (user_info.get('name') or '')[:100]
                         picture_url = user_info.get('picture')
                         if picture_url:
                             image_response = requests.get(picture_url, timeout=10)
                             if image_response.status_code == 200:
-                                profile.image.save(f"{user.username}_google.jpg", ContentFile(image_response.content), save=False)
+                                profile.image.save(
+                                    f"{user.username}_google.jpg",
+                                    ContentFile(image_response.content),
+                                    save=False,
+                                )
                         profile.save()
                     except Exception as e:
                         print(f"Error saving user profile data from Google: {e}")
@@ -224,7 +243,7 @@ class LoginWithGoogleView(APIView):
                 )
             except Exception as e:
                 print(f"User creation/retrieval error: {e}")
-                return Response(data={'response': 'Unauthorized'}, status=401)
+                return Response(data={'response': f'User profile error: {e}'}, status=500)
         except Exception as e:
             print(f"Top level error in LoginWithGoogleView: {e}")
             return Response(data={'response': 'Invalid token'}, status=400)
