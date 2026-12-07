@@ -6,7 +6,7 @@ from django.core.mail import EmailMessage
 from django.shortcuts import get_object_or_404
 from django.conf import settings
 from django.core.mail import send_mass_mail
-from rest_framework.permissions import IsAdminUser, IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAdminUser, IsAuthenticated, IsAuthenticatedOrReadOnly, AllowAny
 from rest_framework.decorators import api_view, throttle_classes
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.response import Response
@@ -24,6 +24,7 @@ from django_filters import rest_framework as filters
 from decouple import config
 from .filters import ExperiencesFilter
 from interview_exp.models import Experiences, Revisions
+from interview_exp.utils import get_visible_experiences
 from user_profile.models import Profile
 from user_profile.utils import ThreadedMailing
 from user_profile.utils_permissions import ViewUpdatePermission, IsMemberOrAbove
@@ -37,7 +38,7 @@ from .serializers import (
 
 
 class IEListView(ListCreateAPIView):
-    permission_classes = (IsAuthenticated,)
+    permission_classes = (IsAuthenticatedOrReadOnly,)
     serializer_class = IESerializer
     filter_backends = (filters.DjangoFilterBackend, SearchFilter, OrderingFilter)
     filterset_class = ExperiencesFilter
@@ -45,11 +46,7 @@ class IEListView(ListCreateAPIView):
     ordering_fields = ['updated_at', 'total_Compensation', 'year']
 
     def get_queryset(self):
-        qs = Experiences.objects.all()
-        user = self.request.user
-        if user.profile.role == '3':
-            return qs.filter(Q(user=user) | Q(verification_Status='Approved'))
-        return qs
+        return get_visible_experiences(self.request.user)
 
     def perform_create(self, serializer):
         # TODO
@@ -113,11 +110,7 @@ class RetrieveUpdateIEView(RetrieveUpdateAPIView):
     lookup_url_kwarg = 'slug'
 
     def get_queryset(self):
-        user = self.request.user
-        qs = Experiences.objects.all()
-        if user.profile.role == '3':
-            return qs.filter(Q(user=user) | Q(verification_Status='Approved'))
-        return qs
+        return get_visible_experiences(self.request.user)
 
     def perform_update(self, serializer):
         exp = serializer.save()

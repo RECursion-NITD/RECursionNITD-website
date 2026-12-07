@@ -2,6 +2,7 @@ from django.shortcuts import render, redirect,get_object_or_404, get_list_or_404
 from utils.content_filter import check_content_safety
 from .models import *
 from .forms import *
+from .utils import get_visible_experiences
 from django.http import HttpResponse, HttpResponseRedirect
 from django.contrib.auth.decorators import login_required
 from django.urls import reverse
@@ -122,7 +123,6 @@ def update_experience(request, id):
     return render(request, 'experience-form.html', {'form': form, 'experience': experience})
 
 
-@login_required
 def list_experiences(request):
     search = SearchForm(request.POST or None)
     if request.method == 'POST':
@@ -130,11 +130,7 @@ def list_experiences(request):
           key_req = search.cleaned_data
           key = key_req.get('key')
           return HttpResponseRedirect(reverse('interview_exp:search_experience', args=(key,)))
-    current_user_profile = Profile.objects.get(user = request.user)
-    if current_user_profile.role == '1' or current_user_profile.role == '2':
-       experiences = Experiences.objects.all()
-    else:
-       experiences = Experiences.objects.filter(Q(user = request.user) | Q(verification_Status = 'Approved'))
+    experiences = get_visible_experiences(request.user)
     paginator = Paginator(experiences, 5)
     page = request.GET.get('page')
     try:
@@ -153,13 +149,8 @@ def list_experiences(request):
     return render(request, 'experiences.html', args)
 
 
-@login_required
 def search_experience(request, key):
-    current_user_profile = Profile.objects.get(user=request.user)
-    if current_user_profile.role == '1' or current_user_profile.role == '2':
-       experiences_list = Experiences.objects.all()
-    else:
-       experiences_list = Experiences.objects.filter(Q(user = request.user) | Q(verification_Status = 'Approved'))
+    experiences_list = get_visible_experiences(request.user)
     experiences_found = []
     for experience in experiences_list:
         if SequenceMatcher(None, experience.company.lower(), key.lower()).ratio() > 0.4:
@@ -198,7 +189,6 @@ def search_experience(request, key):
         return render(request, 'exp_list.html', args)
     return render(request, 'experiences.html', args)
 
-@login_required
 def filter_experience(request, role):
     search = SearchForm(request.POST or None)
     if request.method == 'POST':
@@ -210,11 +200,7 @@ def filter_experience(request, role):
     if role not in ['All','Internship','Full Time']:
         return render(request,'id_error.html',{'experience_filter':1, 'experience':1})
 
-    current_user_profile = Profile.objects.get(user=request.user)
-    if current_user_profile.role == '1' or current_user_profile.role == '2':
-        experiences_list = Experiences.objects.all()
-    else:
-        experiences_list = Experiences.objects.filter(Q(user=request.user) | Q(verification_Status='Approved'))
+    experiences_list = get_visible_experiences(request.user)
 
     if role == 'All':
        experiences = experiences_list
@@ -238,18 +224,22 @@ def filter_experience(request, role):
     return render(request, 'experiences.html', args)
 
 
-@login_required
 def detail_experiences(request, id):
-    current_user_profile = Profile.objects.get(user = request.user)
+    current_user_profile = (
+        Profile.objects.filter(user=request.user).first()
+        if request.user.is_authenticated
+        else None
+    )
     try:
-        experience =get_object_or_404(Experiences, pk=id)
+        experience = get_object_or_404(Experiences, pk=id)
     except:
-        return render(request,'id_error.html',{'experience':1})
-    if experience.verification_Status != 'Approved' and experience.user != request.user and current_user_profile.role == '3':
+        return render(request, 'id_error.html', {'experience': 1})
+    role = current_user_profile.role if current_user_profile else '3'
+    if experience.verification_Status != 'Approved' and experience.user != request.user and role == '3':
         return redirect('interview_exp:list_experiences')
     profile = Profile.objects.get(user=experience.user)
-    user_permission = current_user_profile.role == '1' or current_user_profile.role == '2'
-    exp_update_perms = current_user_profile.role == '1' or experience.user == request.user
+    user_permission = role in ('1', '2')
+    exp_update_perms = role == '1' or (request.user.is_authenticated and experience.user == request.user)
     if experience.verification_Status == 'Changes Requested':
       revision = Revisions.objects.get(experience = experience)
       args = {'experience': experience, 'profile': profile, 'user_permission': user_permission, 'revision': revision, 'exp_update_perms': exp_update_perms,}
