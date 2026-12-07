@@ -85,6 +85,7 @@ class SubTopicContentSerializer(serializers.ModelSerializer):
     level_number = serializers.IntegerField(source='level.Number', read_only=True, allow_null=True)
     level_title = serializers.CharField(source='level.Level_title', read_only=True, allow_null=True)
     problems = serializers.SerializerMethodField()
+    labs = serializers.SerializerMethodField()
 
     class Meta:
         model = SubTopic
@@ -96,6 +97,13 @@ class SubTopicContentSerializer(serializers.ModelSerializer):
         if not qs.exists() and obj.topic_id:
             qs = obj.topic.problems.filter(is_published=True).select_related('level', 'topic', 'subtopic').order_by('order', 'id')
         return ProblemListSerializer(qs, many=True, context=self.context).data
+
+    def get_labs(self, obj):
+        from labs.api.serializers import LabListSerializer
+        qs = obj.labs.filter(is_published=True).select_related('level', 'topic', 'subtopic').order_by('order', 'id')
+        if not qs.exists() and obj.topic_id:
+            qs = obj.topic.labs.filter(is_published=True).select_related('level', 'topic', 'subtopic').order_by('order', 'id')
+        return LabListSerializer(qs, many=True, context=self.context).data
 
 
 

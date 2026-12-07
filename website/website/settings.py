@@ -16,6 +16,7 @@ PROJECT_DIR = os.path.dirname(CURRENT_DIR)
 REPO_ROOT = os.path.dirname(PROJECT_DIR)
 load_dotenv(dotenv_path=os.path.join(REPO_ROOT, '.env'), override=True)
 from decouple import config, Csv
+from corsheaders.defaults import default_headers
 from datetime import timedelta
 import dj_database_url
 
@@ -61,6 +62,11 @@ CORS_ALLOWED_ORIGINS = [
 
 CORS_ALLOW_CREDENTIALS = True
 
+CORS_ALLOW_HEADERS = [
+    *default_headers,
+    'x-lab-session',
+]
+
 # Application definition
 
 INSTALLED_APPS = [
@@ -90,6 +96,7 @@ INSTALLED_APPS = [
     'url_shortener',
     'leaderboard.apps.LeaderboardConfig',
     'coding.apps.CodingConfig',
+    'labs.apps.LabsConfig',
 ]
 
 MIDDLEWARE = [

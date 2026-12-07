@@ -56,6 +56,7 @@ urlpatterns = [
                   path('api/url/', include('url_shortener.urls', namespace='url_shortener')),
                   path('api/leaderboard/', include('leaderboard.api.urls', namespace='leaderboard_api')),
                   path('api/coding/', include('coding.api.urls', namespace='coding_api')),
+                  path('api/labs/', include('labs.api.urls', namespace='labs_api')),
 
                   # JWT
                   path('api/token/google/', LoginWithGoogleView.as_view(), name='token_for_google'),
