@@ -11,19 +11,12 @@ from django.contrib.auth import get_user_model
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.urls import reverse
-import os
-from PIL import Image
-from io import BytesIO
-from django.core.files.uploadedfile import InMemoryUploadedFile, TemporaryUploadedFile
 from django_prometheus.models import ExportModelOperationsMixin
-
-import sys
+from utils.image_utils import build_upload_path, process_image_upload
 
 
 def content_file_name(instance, filename):
-    ext = "png"
-    filename = str(instance.user.username) + "." + str(ext)
-    return os.path.join('images/', filename)
+    return build_upload_path('images', str(instance.user.username))
 
 
 class Profile(ExportModelOperationsMixin('profile'), models.Model):
@@ -51,42 +44,14 @@ class Profile(ExportModelOperationsMixin('profile'), models.Model):
         return self.user.username
 
     def save(self, *args, **kwargs):
-        # Only resize/re-encode when a BRAND NEW image is being uploaded.
-        # InMemoryUploadedFile = file uploaded via a form (small, held in RAM).
-        # TemporaryUploadedFile = file uploaded via a form (large, spooled to /tmp).
-        # An existing ImageFieldFile (already on disk) must NOT be re-processed — that
-        # was the root cause of all the _XXXXXXX suffix duplicates.
-        is_new_upload = isinstance(self.image, (InMemoryUploadedFile, TemporaryUploadedFile))
-
-        if self.image and is_new_upload:
-            # Step 1: Delete the old image file from disk before writing the new one.
-            # This prevents Django from appending a random suffix because it found an
-            # existing file at the same target path.
-            try:
-                old = Profile.objects.get(pk=self.pk)
-                if old.image:
-                    storage = old.image.storage
-                    if storage.exists(old.image.name):
-                        storage.delete(old.image.name)
-            except Profile.DoesNotExist:
-                pass  # Brand-new profile — no old image to clean up.
-
-            # Step 2: Resize the new upload to 100x100 pixels.
-            img = Image.open(self.image)
-            output = BytesIO()
-            img = img.resize((100, 100))
-            img.save(output, format='PNG', quality=100)
-            output.seek(0)
-
-            # Step 3: Wrap the resized bytes in an InMemoryUploadedFile.
-            # Pass the STABLE filename (username.png) so content_file_name returns
-            # images/username.png — and since we just deleted that file, Django will
-            # write it cleanly with NO random suffix.
-            self.image = InMemoryUploadedFile(
-                output, 'ImageField', f"{self.user.username}.png",
-                'image/png', sys.getsizeof(output), None
-            )
-
+        # Resize and convert only brand-new uploads to WebP; existing committed
+        # ImageFieldFiles are left untouched so post_save signals never duplicate files.
+        process_image_upload(
+            self,
+            'image',
+            max_dim=300,
+            stable_stem=self.user.username,
+        )
         super(Profile, self).save(*args, **kwargs)
 
     def get_absolute_url(self):

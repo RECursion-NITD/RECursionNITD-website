@@ -9,7 +9,7 @@ from django.core.files.base import ContentFile
 from django.conf import settings
 from django.shortcuts import redirect
 from django.contrib.staticfiles import finders
-import shutil
+from utils.image_utils import encode_webp_bytes
 
 def associate_by_email(**kwargs):
     try:
@@ -36,9 +36,9 @@ def _save_image_from_url_to_profile(user, image_url):
             # try to get content-type to derive extension
             content_type = resp.info().get_content_type()
         ext = mimetypes.guess_extension(content_type) or '.png'
-        filename = f"images/{user.username}{ext}"
-        # Save using Django File storage so ImageField works as expected
-        user.profile.image.save(filename, ContentFile(data), save=True)
+        # Assign ContentFile so Profile.save() resizes and converts it to WebP.
+        user.profile.image = ContentFile(data, name=f"{user.username}{ext}")
+        user.profile.save()
         return True
     except (HTTPError, URLError, ValueError, Exception) as e:
         # print full exception so you can diagnose (network, ssl, 403, etc.)
@@ -82,10 +82,10 @@ def set_image_for_new_users(backend, user, response, *args, **kwargs):
 
 def save_local_profile_pic_to_media(username):
     """
-    Copy a random profile pic from static/image/profile_pic/<1-15>.png
-    into MEDIA_ROOT/images/<username>.png.
+    Convert a random profile pic from static/image/profile_pic/<1-15>.png
+    to WebP and save at MEDIA_ROOT/images/<username>.webp.
 
-    Returns the relative path to MEDIA (e.g. 'images/username.png') on success,
+    Returns the relative path to MEDIA (e.g. 'images/username.webp') on success,
     or False on failure.
     Works on Linux and Windows by using os.path.join and Django settings.
     """
@@ -112,11 +112,15 @@ def save_local_profile_pic_to_media(username):
         dest_dir = os.path.join(media_root, 'images')
         os.makedirs(dest_dir, exist_ok=True)
 
-        dest_path = os.path.join(dest_dir, f"{username}.png")
-        shutil.copyfile(src, dest_path)
+        dest_path = os.path.join(dest_dir, f"{username}.webp")
+        output = encode_webp_bytes(src, max_dim=300)
+        if output is None:
+            return False
+        with open(dest_path, 'wb') as f:
+            f.write(output.getvalue())
 
         # return path relative to MEDIA_ROOT (ImageField stores relative paths)
-        relative_media_path = os.path.join('images', f"{username}.png").replace('\\', '/')
+        relative_media_path = os.path.join('images', f"{username}.webp").replace('\\', '/')
         return relative_media_path
     except Exception as e:
         print("save_local_profile_pic_to_media error:", repr(e))

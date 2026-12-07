@@ -1,4 +1,5 @@
 from django.db import models
+from utils.image_utils import process_image_upload
 
 
 class Level(models.Model):
@@ -6,6 +7,10 @@ class Level(models.Model):
     Color = models.CharField(max_length=200, default='')
     Image = models.ImageField(blank=True)
     Level_title = models.CharField(max_length=200, default='')
+
+    def save(self, *args, **kwargs):
+        process_image_upload(self, 'Image', max_dim=600)
+        super(Level, self).save(*args, **kwargs)
 
     def __int__(self):
         return self.Number
@@ -38,6 +43,11 @@ class Note(models.Model):
     level = models.ForeignKey('Level', null=True, on_delete=models.CASCADE)
     subtopic = models.ForeignKey('SubTopic', null=True, on_delete=models.CASCADE)
 
+    def save(self, *args, **kwargs):
+        process_image_upload(self, 'Image1', max_dim=1200)
+        process_image_upload(self, 'Image2', max_dim=1200)
+        super(Note, self).save(*args, **kwargs)
+
     def __str__(self):
         return self.Notes_topic
 
@@ -48,6 +58,11 @@ class File(models.Model):
     topic = models.ForeignKey('Topic', null=True, on_delete=models.CASCADE)
     level = models.ForeignKey('Level', null=True, on_delete=models.CASCADE)
     subtopic = models.ForeignKey('SubTopic', null=True, on_delete=models.CASCADE)
+
+    def save(self, *args, **kwargs):
+        process_image_upload(self, 'Image1', max_dim=1200)
+        process_image_upload(self, 'Image2', max_dim=1200)
+        super(Note, self).save(*args, **kwargs)
 
     def __str__(self):
         return self.heading
