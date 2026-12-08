@@ -44,6 +44,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Bootstrap gitignored initial migrations for CI
+        working-directory: website
+        run: |
+          mv coding/migrations/0001_initial.py /tmp/coding_0001_initial.py
+          mv labs/migrations/0001_initial.py /tmp/labs_0001_initial.py
+          python manage.py makemigrations getting_started blog events events_calendar forum interview_exp team user_profile --noinput
+          mv /tmp/coding_0001_initial.py coding/migrations/0001_initial.py
+          mv /tmp/labs_0001_initial.py labs/migrations/0001_initial.py
+
       - name: Run Django system checks
         working-directory: website
         run: python manage.py check
