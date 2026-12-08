@@ -222,10 +222,9 @@ class LoginWithGoogleView(APIView):
                         if picture_url:
                             image_response = requests.get(picture_url, timeout=10)
                             if image_response.status_code == 200:
-                                profile.image.save(
-                                    f"{user.username}_google.jpg",
-                                    ContentFile(image_response.content),
-                                    save=False,
+                                profile.image = ContentFile(
+                                    image_response.content,
+                                    name=f"{user.username}_google.jpg",
                                 )
                         profile.save()
                     except Exception as e:

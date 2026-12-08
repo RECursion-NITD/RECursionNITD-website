@@ -3,6 +3,7 @@ from django.contrib.auth.models import User
 from django.contrib.auth import get_user_model
 from markdownx.models import MarkdownxField
 from markdownx.utils import markdownify
+from utils.image_utils import process_image_upload
 
 # DONE
 class Events(models.Model):
@@ -22,6 +23,10 @@ class Events(models.Model):
     def formatted_markdown(self):
         from utils.content_filter import sanitize_markdown
         return sanitize_markdown(markdownify(self.description))
+
+    def save(self, *args, **kwargs):
+        process_image_upload(self, 'image', max_dim=1200)
+        super(Events, self).save(*args, **kwargs)
 
     def __str__(self):
         return self.title

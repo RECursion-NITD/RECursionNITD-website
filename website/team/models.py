@@ -1,9 +1,7 @@
-# This is an auto-generated Django model module.
 import datetime
-import os
 from django.db import models
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.core.files.uploadedfile import InMemoryUploadedFile, TemporaryUploadedFile
+from utils.image_utils import build_upload_path, process_image_upload
 
 def current_year():
     return datetime.date.today().year
@@ -11,10 +9,8 @@ def current_year():
 def max_value_current_year(value):
     return MaxValueValidator(current_year())(value)
 
-def content_file_name(instance,filename):
-	ext="png"
-	filename= str(instance.name)+"."+str(ext)
-	return os.path.join('images/',filename)
+def content_file_name(instance, filename):
+    return build_upload_path('images', str(instance.name))
 
 class Members(models.Model):
     name = models.CharField(max_length=100)
@@ -35,18 +31,13 @@ class Members(models.Model):
         return self.name
 
     def save(self, *args, **kwargs):
-        # If a brand-new image is being uploaded, delete the old one from disk first.
-        # This prevents Django from appending a random suffix (e.g. _XXXXXXX) to the
-        # filename because the old file at that path already existed.
-        if isinstance(self.image, (InMemoryUploadedFile, TemporaryUploadedFile)):
-            try:
-                old = Members.objects.get(pk=self.pk)
-                if old.image:
-                    storage = old.image.storage
-                    if storage.exists(old.image.name):
-                        storage.delete(old.image.name)
-            except Members.DoesNotExist:
-                pass  # New member record — no old image to remove.
+        # Convert new uploads to WebP (max 600px) and delete the old file first.
+        process_image_upload(
+            self,
+            'image',
+            max_dim=600,
+            stable_stem=str(self.name),
+        )
         super(Members, self).save(*args, **kwargs)
 
     def get_cname(self):
