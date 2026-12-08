@@ -59,11 +59,6 @@ class File(models.Model):
     level = models.ForeignKey('Level', null=True, on_delete=models.CASCADE)
     subtopic = models.ForeignKey('SubTopic', null=True, on_delete=models.CASCADE)
 
-    def save(self, *args, **kwargs):
-        process_image_upload(self, 'Image1', max_dim=1200)
-        process_image_upload(self, 'Image2', max_dim=1200)
-        super(Note, self).save(*args, **kwargs)
-
     def __str__(self):
         return self.heading
 
