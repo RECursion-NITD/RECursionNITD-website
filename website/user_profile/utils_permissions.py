@@ -17,3 +17,16 @@ class IsMemberOrAbove(IsAuthenticated):
         curr_user = request.user
         curr_profile = Profile.objects.get(user=curr_user)
         return curr_profile.role != '3'
+
+
+class IsAdminRoleOrSuperuser(IsAuthenticated):
+    """Allow access only to site admins (Profile.role == '1') or Django staff/superusers."""
+
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            return False
+        user = request.user
+        if user.is_superuser or user.is_staff:
+            return True
+        profile = Profile.objects.filter(user=user).first()
+        return bool(profile and profile.role == '1')

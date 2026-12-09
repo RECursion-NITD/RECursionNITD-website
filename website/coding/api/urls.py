@@ -1,5 +1,7 @@
 from django.urls import path
 from .views import (
+    AdminProblemDetailAPIView,
+    AdminProblemListCreateAPIView,
     ProblemListAPIView,
     ProblemDetailAPIView,
     ProblemRunAPIView,
@@ -17,4 +19,6 @@ urlpatterns = [
     path('problems/<slug:slug>/run/', ProblemRunAPIView.as_view(), name='problem_run'),
     path('problems/<slug:slug>/submit/', ProblemSubmitAPIView.as_view(), name='problem_submit'),
     path('problems/<slug:slug>/submissions/', ProblemSubmissionsAPIView.as_view(), name='problem_submissions'),
+    path('admin/problems/', AdminProblemListCreateAPIView.as_view(), name='admin_problem_list_create'),
+    path('admin/problems/<slug:slug>/', AdminProblemDetailAPIView.as_view(), name='admin_problem_detail'),
 ]

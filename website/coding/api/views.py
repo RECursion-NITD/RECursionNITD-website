@@ -7,7 +7,13 @@ from rest_framework.views import APIView
 
 from coding.models import Problem, Submission
 from coding.services.runner import evaluate_code, get_supported_languages
+from getting_started.api.serializers import LevelSerializer
+from getting_started.models import Level, SubTopic, Topic
+from user_profile.utils_permissions import IsAdminRoleOrSuperuser
 from .serializers import (
+    AdminProblemDetailSerializer,
+    AdminProblemListSerializer,
+    AdminProblemWriteSerializer,
     CodeExecutionRequestSerializer,
     ProblemDetailSerializer,
     ProblemListSerializer,
@@ -201,3 +207,70 @@ class SupportedLanguagesAPIView(APIView):
 
     def get(self, request):
         return Response({'languages': get_supported_languages()})
+
+
+class AdminProblemListCreateAPIView(APIView):
+    """
+    Admin-only endpoint to list all coding problems (including drafts),
+    fetch curriculum categories, and upload a new Codeforces-style problem
+    with example and hidden testcases.
+    """
+    permission_classes = [IsAdminRoleOrSuperuser]
+
+    def get(self, request):
+        problems = (
+            Problem.objects.all()
+            .select_related('level', 'topic', 'subtopic')
+            .annotate(
+                _sample_count=Count('testcases', filter=Q(testcases__is_sample=True), distinct=True),
+                _hidden_count=Count('testcases', filter=Q(testcases__is_sample=False), distinct=True),
+                _total_subs=Count('submissions', distinct=True),
+                _accepted_subs=Count('submissions', filter=Q(submissions__status='Accepted'), distinct=True),
+            )
+            .order_by('level_id', 'order', 'id')
+        )
+        levels = (
+            Level.objects.all()
+            .order_by('Number')
+            .prefetch_related('topic_set__subtopic_set')
+        )
+        return Response({
+            'count': problems.count(),
+            'results': AdminProblemListSerializer(problems, many=True, context={'request': request}).data,
+            'categories': LevelSerializer(levels, many=True).data,
+        })
+
+    def post(self, request):
+        serializer = AdminProblemWriteSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        problem = serializer.save()
+        return Response(
+            AdminProblemDetailSerializer(problem, context={'request': request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AdminProblemDetailAPIView(APIView):
+    """Admin-only endpoint to inspect (including hidden testcases), edit, or delete a problem."""
+    permission_classes = [IsAdminRoleOrSuperuser]
+
+    def get(self, request, slug):
+        problem = get_object_or_404(
+            Problem.objects.select_related('level', 'topic', 'subtopic'),
+            slug=slug,
+        )
+        return Response(AdminProblemDetailSerializer(problem, context={'request': request}).data)
+
+    def patch(self, request, slug):
+        problem = get_object_or_404(Problem, slug=slug)
+        serializer = AdminProblemWriteSerializer(instance=problem, data=request.data, partial=True)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        updated = serializer.save()
+        return Response(AdminProblemDetailSerializer(updated, context={'request': request}).data)
+
+    def delete(self, request, slug):
+        problem = get_object_or_404(Problem, slug=slug)
+        problem.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
