@@ -360,3 +360,119 @@ public class Main {
         self.assertEqual(detail_resp.status_code, 200)
         self.assertEqual(len(detail_resp.json()['problems']), 1)
         self.assertEqual(detail_resp.json()['problems'][0]['slug'], 'count-primes-up-to-n')
+
+
+class AdminCodingUploadTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.level = Level.objects.create(Number=1, Color='#58CDFF', Level_title='Number Theory')
+        self.topic = Topic.objects.create(Topic_title='Primes', level=self.level)
+        self.subtopic = SubTopic.objects.create(sub_topic='Primality Check', topic=self.topic, level=self.level)
+
+        self.regular_user = User.objects.create_user(username='student1', email='s1@test.com', password='pw')
+        self.moderator_user = User.objects.create_user(username='mod1', email='m1@test.com', password='pw')
+        self.moderator_user.profile.role = '2'
+        self.moderator_user.profile.save()
+
+        self.admin_user = User.objects.create_user(username='admin1', email='a1@test.com', password='pw')
+        self.admin_user.profile.role = '1'
+        self.admin_user.profile.save()
+
+    def test_admin_problem_endpoints_require_admin_role(self):
+        payload = {
+            'title': 'Sum Two Numbers',
+            'difficulty': 'Easy',
+            'level_id': self.level.Number,
+            'topic_id': self.topic.id,
+            'subtopic_id': self.subtopic.id,
+            'description': 'Print `A + B`.',
+            'sample_testcases': [{'input_data': '2 3', 'expected_output': '5', 'explanation': '2+3=5'}],
+            'hidden_testcases': [{'input_data': '-10 15', 'expected_output': '5'}],
+        }
+
+        # Anonymous -> 401
+        self.assertEqual(self.client.get('/api/coding/admin/problems/').status_code, 401)
+        self.assertEqual(self.client.post('/api/coding/admin/problems/', payload, format='json').status_code, 401)
+
+        # Regular user (role='3') -> 403
+        self.client.force_authenticate(user=self.regular_user)
+        self.assertEqual(self.client.get('/api/coding/admin/problems/').status_code, 403)
+        self.assertEqual(self.client.post('/api/coding/admin/problems/', payload, format='json').status_code, 403)
+
+        # Moderator (role='2') -> 403
+        self.client.force_authenticate(user=self.moderator_user)
+        self.assertEqual(self.client.post('/api/coding/admin/problems/', payload, format='json').status_code, 403)
+
+        # Admin (role='1') -> 201 Created
+        self.client.force_authenticate(user=self.admin_user)
+        create_resp = self.client.post('/api/coding/admin/problems/', payload, format='json')
+        self.assertEqual(create_resp.status_code, 201, create_resp.json())
+        created = create_resp.json()
+        self.assertEqual(created['slug'], 'sum-two-numbers')
+        self.assertEqual(created['topic_title'], 'Primes')
+        self.assertEqual(len(created['sample_testcases']), 1)
+        self.assertEqual(len(created['hidden_testcases']), 1)
+
+        # Public API immediately shows it under that category without leaking hidden testcases
+        self.client.force_authenticate(user=None)
+        pub_list = self.client.get(f'/api/coding/problems/?topic={self.topic.id}')
+        self.assertEqual(pub_list.status_code, 200)
+        self.assertEqual(pub_list.json()['count'], 1)
+        self.assertEqual(pub_list.json()['results'][0]['slug'], 'sum-two-numbers')
+
+        pub_detail = self.client.get('/api/coding/problems/sum-two-numbers/')
+        self.assertEqual(pub_detail.status_code, 200)
+        self.assertNotIn('hidden_testcases', pub_detail.json())
+        self.assertEqual(pub_detail.json()['hidden_testcase_count'], 1)
+
+        # Also linked inside Getting Started subtopic
+        gs_detail = self.client.get(f'/api/getting_started/{self.subtopic.id}/')
+        self.assertEqual(gs_detail.status_code, 200)
+        self.assertEqual(gs_detail.json()['problems'][0]['slug'], 'sum-two-numbers')
+
+        # Judge evaluates hidden testcase on submit
+        sub = self.client.post(
+            '/api/coding/problems/sum-two-numbers/submit/',
+            {'language': 'python', 'code': 'a, b = map(int, input().split())\nprint(a + b)'},
+            format='json',
+        )
+        self.assertEqual(sub.status_code, 200)
+        self.assertEqual(sub.json()['status'], 'Accepted')
+        self.assertEqual(sub.json()['passed_testcases'], 2)
+
+    def test_admin_can_create_new_category_and_edit_or_delete_problem(self):
+        self.client.force_authenticate(user=self.admin_user)
+        resp = self.client.post(
+            '/api/coding/admin/problems/',
+            {
+                'title': 'Grid Paths',
+                'difficulty': 'Medium',
+                'level_id': self.level.Number,
+                'new_topic_title': 'Dynamic Programming',
+                'new_subtopic_title': '2D DP',
+                'description': 'Count grid paths.',
+                'sample_testcases': [{'input_data': '2 2', 'expected_output': '2'}],
+                'hidden_testcases': [{'input_data': '3 3', 'expected_output': '6'}],
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 201, resp.json())
+        data = resp.json()
+        self.assertEqual(data['topic_title'], 'Dynamic Programming')
+        self.assertEqual(data['subtopic_name'], '2D DP')
+
+        # Partial edit
+        patch_resp = self.client.patch(
+            '/api/coding/admin/problems/grid-paths/',
+            {'difficulty': 'Hard', 'time_limit_ms': 3000},
+            format='json',
+        )
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.json()['difficulty'], 'Hard')
+        self.assertEqual(patch_resp.json()['time_limit_ms'], 3000)
+        self.assertEqual(patch_resp.json()['topic_title'], 'Dynamic Programming')
+
+        # Delete
+        del_resp = self.client.delete('/api/coding/admin/problems/grid-paths/')
+        self.assertEqual(del_resp.status_code, 204)
+        self.assertFalse(Problem.objects.filter(slug='grid-paths').exists())
