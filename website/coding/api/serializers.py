@@ -162,7 +162,29 @@ class AdminProblemListSerializer(ProblemListSerializer):
 class AdminTestCaseInputSerializer(serializers.Serializer):
     input_data = serializers.CharField(required=False, allow_blank=True, default='', trim_whitespace=False)
     expected_output = serializers.CharField(required=False, allow_blank=True, default='', trim_whitespace=False)
-    explanation = serializers.CharField(required=False, allow_blank=True, default='')
+    explanation = serializers.CharField(required=False, allow_blank=True, default='', trim_whitespace=False)
+
+
+class AdminGenerateTestcasesSerializer(serializers.Serializer):
+    solution_language = serializers.ChoiceField(choices=['cpp', 'python', 'java', 'javascript'])
+    solution_code = serializers.CharField(allow_blank=False, trim_whitespace=False)
+    generator_code = serializers.CharField(required=False, allow_blank=True, default='', trim_whitespace=False)
+    count = serializers.IntegerField(min_value=1, max_value=30, required=False, default=5)
+    inputs = serializers.ListField(
+        child=serializers.CharField(allow_blank=True, trim_whitespace=False),
+        required=False,
+        allow_empty=True,
+    )
+    time_limit_ms = serializers.IntegerField(min_value=250, max_value=10000, required=False, default=2000)
+
+    def validate(self, attrs):
+        inputs = attrs.get('inputs') or []
+        generator_code = (attrs.get('generator_code') or '').strip()
+        if not inputs and not generator_code:
+            raise serializers.ValidationError(
+                'Provide either a Python generator script or at least one batch input.'
+            )
+        return attrs
 
 
 class AdminProblemDetailSerializer(ProblemDetailSerializer):

@@ -6,11 +6,16 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from coding.models import Problem, Submission
-from coding.services.runner import evaluate_code, get_supported_languages
+from coding.services.runner import (
+    evaluate_code,
+    generate_testcases_with_solution,
+    get_supported_languages,
+)
 from getting_started.api.serializers import LevelSerializer
 from getting_started.models import Level, SubTopic, Topic
 from user_profile.utils_permissions import IsAdminRoleOrSuperuser
 from .serializers import (
+    AdminGenerateTestcasesSerializer,
     AdminProblemDetailSerializer,
     AdminProblemListSerializer,
     AdminProblemWriteSerializer,
@@ -274,3 +279,32 @@ class AdminProblemDetailAPIView(APIView):
         problem = get_object_or_404(Problem, slug=slug)
         problem.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class AdminGenerateTestcasesAPIView(APIView):
+    """
+    Admin-only endpoint that generates hidden testcase inputs (via a Python
+    generator script or batch input list) and runs a reference solution code
+    to automatically produce expected outputs.
+    """
+    permission_classes = [IsAdminRoleOrSuperuser]
+
+    def post(self, request):
+        serializer = AdminGenerateTestcasesSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        try:
+            result = generate_testcases_with_solution(
+                solution_language=data['solution_language'],
+                solution_code=data['solution_code'],
+                generator_code=data.get('generator_code', ''),
+                count=data.get('count', 5),
+                inputs=data.get('inputs') or None,
+                time_limit_ms=data.get('time_limit_ms', 2000),
+            )
+        except ValueError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(result, status=status.HTTP_200_OK)

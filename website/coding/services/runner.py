@@ -10,6 +10,9 @@ MAX_CODE_BYTES = 65536
 MAX_OUTPUT_CHARS = 65536
 COMPILE_TIMEOUT_SEC = 12
 TOTAL_SUBMIT_BUDGET_SEC = 20.0
+MAX_GENERATED_CASES = 30
+GENERATOR_TIMEOUT_SEC = 15.0
+TOTAL_GENERATE_BUDGET_SEC = 25.0
 
 LANGUAGE_LABELS = {
     'cpp': 'C++ (G++ 17)',
@@ -321,6 +324,242 @@ def evaluate_code(problem, language, code, mode='run', custom_input=None):
             'total_testcases': total_cases,
             'runtime_ms': max_runtime,
             'compile_error': '',
+            'results': results,
+        }
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+_GENERATOR_DRIVER = """
+import ast
+import contextlib
+import inspect
+import io
+import json
+import sys
+import traceback
+
+gen_path = sys.argv[1]
+out_path = sys.argv[2]
+count = int(sys.argv[3])
+
+with open(gen_path, 'r', encoding='utf-8') as f:
+    source = f.read()
+
+try:
+    tree = ast.parse(source, filename='generator.py')
+except SyntaxError as exc:
+    traceback.print_exc()
+    sys.exit(1)
+
+has_generate_fn = any(
+    isinstance(node, ast.FunctionDef) and node.name == 'generate'
+    for node in tree.body
+)
+
+compiled = compile(tree, 'generator.py', 'exec')
+generated = []
+
+if has_generate_fn:
+    ns = {'__name__': 'generator', '__file__': gen_path}
+    exec(compiled, ns)
+    fn = ns.get('generate')
+    if not callable(fn):
+        sys.stderr.write('`generate` must be a callable function.\\n')
+        sys.exit(1)
+    sig = inspect.signature(fn)
+    accepts_arg = any(
+        p.kind in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.VAR_POSITIONAL,
+        )
+        for p in sig.parameters.values()
+    )
+    for idx in range(1, count + 1):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ret = fn(idx) if accepts_arg else fn()
+        text = buf.getvalue()
+        if not text and ret is not None:
+            text = str(ret)
+        generated.append(text)
+else:
+    for idx in range(1, count + 1):
+        sys.argv = ['generator.py', str(idx)]
+        buf = io.StringIO()
+        ns = {'__name__': '__main__', '__file__': gen_path, 'CASE_INDEX': idx}
+        with contextlib.redirect_stdout(buf):
+            exec(compiled, ns)
+        generated.append(buf.getvalue())
+
+with open(out_path, 'w', encoding='utf-8') as f:
+    json.dump(generated, f)
+"""
+
+
+def _run_python_generator(generator_code, count):
+    """Execute a Python testcase generator script `count` times to collect inputs."""
+    import json
+
+    workdir = tempfile.mkdtemp(prefix='rec_gen_')
+    try:
+        driver_path = os.path.join(workdir, '_driver.py')
+        gen_path = os.path.join(workdir, 'generator.py')
+        out_path = os.path.join(workdir, '_inputs.json')
+        with open(driver_path, 'w', encoding='utf-8') as f:
+            f.write(_GENERATOR_DRIVER)
+        with open(gen_path, 'w', encoding='utf-8') as f:
+            f.write(generator_code)
+
+        env = {
+            'PATH': os.environ.get('PATH', ''),
+            'SYSTEMROOT': os.environ.get('SYSTEMROOT', ''),
+            'TEMP': workdir,
+            'TMP': workdir,
+        }
+        try:
+            proc = subprocess.run(
+                [sys.executable, '-I', driver_path, gen_path, out_path, str(count)],
+                cwd=workdir,
+                capture_output=True,
+                text=True,
+                timeout=GENERATOR_TIMEOUT_SEC,
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            return None, f'Generator script timed out after {int(GENERATOR_TIMEOUT_SEC)}s.'
+
+        if proc.returncode != 0:
+            return None, _truncate(proc.stderr or proc.stdout or 'Generator script failed.')
+
+        if not os.path.exists(out_path):
+            return None, 'Generator script did not produce testcase outputs.'
+
+        with open(out_path, 'r', encoding='utf-8') as f:
+            inputs = json.load(f)
+
+        cleaned = []
+        for idx, item in enumerate(inputs, start=1):
+            text = item if isinstance(item, str) else str(item)
+            if len(text.encode('utf-8')) > MAX_CODE_BYTES:
+                return None, f'Generated input #{idx} exceeds 64 KB limit.'
+            cleaned.append(text)
+
+        if not any(item.strip() for item in cleaned):
+            return None, 'Generator script produced empty test inputs. Make sure it prints or returns testcase input.'
+
+        return cleaned, None
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def generate_testcases_with_solution(
+    solution_language,
+    solution_code,
+    generator_code='',
+    count=5,
+    inputs=None,
+    time_limit_ms=2000,
+):
+    """
+    Generate hidden testcase inputs (via a Python generator script or explicit
+    batch input list) and execute the admin's reference solution code against them
+    to produce expected outputs automatically.
+    """
+    if solution_language not in LANGUAGE_LABELS:
+        raise ValueError(f'Unsupported language: {solution_language}')
+    if not solution_code or not solution_code.strip():
+        raise ValueError('Reference solution code cannot be empty.')
+    if len(solution_code.encode('utf-8')) > MAX_CODE_BYTES:
+        raise ValueError('Reference solution code exceeds maximum allowed size (64 KB).')
+    if not is_language_available(solution_language):
+        raise ValueError(f'{LANGUAGE_LABELS[solution_language]} runtime is not available on this server.')
+
+    has_inputs = bool(inputs)
+    has_generator = bool(generator_code and generator_code.strip())
+    if not has_inputs and not has_generator:
+        raise ValueError('Provide either a Python generator script or at least one batch input.')
+
+    if has_inputs:
+        if len(inputs) > MAX_GENERATED_CASES:
+            raise ValueError(f'At most {MAX_GENERATED_CASES} testcases can be generated per batch.')
+        for idx, inp in enumerate(inputs, start=1):
+            if len((inp or '').encode('utf-8')) > MAX_CODE_BYTES:
+                raise ValueError(f'Batch input #{idx} exceeds 64 KB limit.')
+        resolved_inputs = list(inputs)
+    else:
+        if len(generator_code.encode('utf-8')) > MAX_CODE_BYTES:
+            raise ValueError('Generator script exceeds maximum allowed size (64 KB).')
+        case_count = max(1, min(int(count or 5), MAX_GENERATED_CASES))
+        resolved_inputs, gen_err = _run_python_generator(generator_code, case_count)
+        if gen_err is not None:
+            return {
+                'status': 'Generator Error',
+                'generator_error': gen_err,
+                'compile_error': '',
+                'generated_count': 0,
+                'total_cases': 0,
+                'all_ok': False,
+                'runtime_ms': 0,
+                'results': [],
+            }
+
+    timeout_sec = max(0.5, min((time_limit_ms or 2000) / 1000.0, 10.0))
+    workdir = tempfile.mkdtemp(prefix='rec_sol_gen_')
+    try:
+        cmd, compile_err = _prepare_program(solution_language, solution_code, workdir)
+        if compile_err is not None:
+            return {
+                'status': 'Compilation Error',
+                'generator_error': '',
+                'compile_error': compile_err,
+                'generated_count': 0,
+                'total_cases': len(resolved_inputs),
+                'all_ok': False,
+                'runtime_ms': 0,
+                'results': [],
+            }
+
+        results = []
+        max_runtime = 0
+        ok_count = 0
+        budget_start = time.perf_counter()
+
+        for idx, inp in enumerate(resolved_inputs, start=1):
+            if (time.perf_counter() - budget_start) > TOTAL_GENERATE_BUDGET_SEC:
+                results.append({
+                    'testcase_number': idx,
+                    'input_data': inp,
+                    'expected_output': '',
+                    'status': 'Time Limit Exceeded',
+                    'runtime_ms': int(timeout_sec * 1000),
+                    'stderr': 'Total generation time budget exceeded.',
+                })
+                continue
+
+            exec_res = _run_single(cmd, inp, workdir, timeout_sec)
+            max_runtime = max(max_runtime, exec_res['runtime_ms'])
+            if exec_res['status'] == 'OK':
+                ok_count += 1
+            results.append({
+                'testcase_number': idx,
+                'input_data': inp,
+                'expected_output': exec_res['stdout'],
+                'status': exec_res['status'],
+                'runtime_ms': exec_res['runtime_ms'],
+                'stderr': exec_res['stderr'],
+            })
+
+        all_ok = ok_count == len(results)
+        return {
+            'status': 'Generated' if all_ok else 'Partial Failure',
+            'generator_error': '',
+            'compile_error': '',
+            'generated_count': ok_count,
+            'total_cases': len(results),
+            'all_ok': all_ok,
+            'runtime_ms': max_runtime,
             'results': results,
         }
     finally:
