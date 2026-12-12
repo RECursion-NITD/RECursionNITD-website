@@ -263,6 +263,7 @@ class CodingJudgeAndLearningAPITests(TestCase):
 
     def test_multilanguage_cpp_java_js_execution(self):
         problem = Problem.objects.get(slug='single-unique-number')
+        problem.time_limit_ms = 5000  # Allow headroom for cold VM/runtime startup on CI runners
 
         cpp_code = """
 #include <bits/stdc++.h>
