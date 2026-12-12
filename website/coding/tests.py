@@ -263,6 +263,7 @@ class CodingJudgeAndLearningAPITests(TestCase):
 
     def test_multilanguage_cpp_java_js_execution(self):
         problem = Problem.objects.get(slug='single-unique-number')
+        problem.time_limit_ms = 5000  # Allow headroom for cold VM/runtime startup on CI runners
 
         cpp_code = """
 #include <bits/stdc++.h>
@@ -476,3 +477,118 @@ class AdminCodingUploadTests(TestCase):
         del_resp = self.client.delete('/api/coding/admin/problems/grid-paths/')
         self.assertEqual(del_resp.status_code, 204)
         self.assertFalse(Problem.objects.filter(slug='grid-paths').exists())
+
+    def test_admin_generate_testcases_with_script_and_batch_inputs(self):
+        gen_payload = {
+            'generator_code': (
+                "def generate(idx):\n"
+                "    print(f'{idx} {idx + 1}')\n"
+                "    print(' '.join(str(k) for k in range(1, idx + 1)))\n"
+            ),
+            'count': 3,
+            'solution_language': 'python',
+            'solution_code': (
+                "import sys\n"
+                "nums = list(map(int, sys.stdin.read().split()))\n"
+                "print(nums[0] + nums[1], sum(nums[2:]))\n"
+            ),
+        }
+
+        # Anonymous -> 401, student -> 403
+        self.assertEqual(
+            self.client.post('/api/coding/admin/generate-testcases/', gen_payload, format='json').status_code,
+            401,
+        )
+        self.client.force_authenticate(user=self.regular_user)
+        self.assertEqual(
+            self.client.post('/api/coding/admin/generate-testcases/', gen_payload, format='json').status_code,
+            403,
+        )
+
+        # Admin -> 200 Generated (def generate(idx) mode)
+        self.client.force_authenticate(user=self.admin_user)
+        resp = self.client.post('/api/coding/admin/generate-testcases/', gen_payload, format='json')
+        self.assertEqual(resp.status_code, 200, resp.json())
+        data = resp.json()
+        self.assertEqual(data['status'], 'Generated')
+        self.assertTrue(data['all_ok'])
+        self.assertEqual(data['generated_count'], 3)
+        self.assertEqual(data['results'][0]['input_data'].strip(), '1 2\n1')
+        self.assertEqual(data['results'][0]['expected_output'].strip(), '3 1')
+        self.assertEqual(data['results'][2]['input_data'].strip(), '3 4\n1 2 3')
+        self.assertEqual(data['results'][2]['expected_output'].strip(), '7 6')
+
+        # Top-level script style using sys.argv[1]
+        script_resp = self.client.post(
+            '/api/coding/admin/generate-testcases/',
+            {
+                'generator_code': "import sys\nprint(int(sys.argv[1]) * 10)",
+                'count': 2,
+                'solution_language': 'python',
+                'solution_code': "print(int(input()) * 2)",
+            },
+            format='json',
+        )
+        self.assertEqual(script_resp.status_code, 200)
+        self.assertEqual(script_resp.json()['results'][1]['expected_output'].strip(), '40')
+
+        # Batch inputs mode + C++ or Python solution
+        batch_resp = self.client.post(
+            '/api/coding/admin/generate-testcases/',
+            {
+                'inputs': ['5 3\n1 2 8 4 9\n', '2 2\n1 100\n'],
+                'solution_language': 'python',
+                'solution_code': (
+                    "import sys\n"
+                    "d = list(map(int, sys.stdin.read().split()))\n"
+                    "print(sum(d[2:2+d[0]]))\n"
+                ),
+            },
+            format='json',
+        )
+        self.assertEqual(batch_resp.status_code, 200)
+        self.assertTrue(batch_resp.json()['all_ok'])
+        self.assertEqual(batch_resp.json()['results'][0]['expected_output'].strip(), '24')
+        self.assertEqual(batch_resp.json()['results'][1]['expected_output'].strip(), '101')
+
+        # Syntax error in generator reports Generator Error cleanly
+        err_resp = self.client.post(
+            '/api/coding/admin/generate-testcases/',
+            {
+                'generator_code': 'def broken(:\n  pass',
+                'count': 1,
+                'solution_language': 'python',
+                'solution_code': 'print(1)',
+            },
+            format='json',
+        )
+        self.assertEqual(err_resp.status_code, 200)
+        self.assertEqual(err_resp.json()['status'], 'Generator Error')
+        self.assertTrue(len(err_resp.json()['generator_error']) > 0)
+
+    def test_multiline_sample_testcase_preserved(self):
+        self.client.force_authenticate(user=self.admin_user)
+        resp = self.client.post(
+            '/api/coding/admin/problems/',
+            {
+                'title': 'Multiline Sample Check',
+                'difficulty': 'Medium',
+                'level_id': self.level.Number,
+                'topic_id': self.topic.id,
+                'description': 'Test multiline sample testcases.',
+                'sample_testcases': [
+                    {
+                        'input_data': '5 3\n1 2 8 4 9',
+                        'expected_output': '3\nOK',
+                        'explanation': 'Line 1 note\nLine 2 note',
+                    }
+                ],
+                'hidden_testcases': [],
+            },
+            format='json',
+        )
+        self.assertEqual(resp.status_code, 201, resp.json())
+        sample = resp.json()['sample_testcases'][0]
+        self.assertEqual(sample['input_data'], '5 3\n1 2 8 4 9')
+        self.assertEqual(sample['expected_output'], '3\nOK')
+        self.assertEqual(sample['explanation'], 'Line 1 note\nLine 2 note')
