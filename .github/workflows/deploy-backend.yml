@@ -59,7 +59,7 @@ jobs:
 
       - name: Run backend test suites
         working-directory: website
-        run: python manage.py test labs user_profile coding getting_started --verbosity=2
+        run: python manage.py test labs user_profile coding getting_started blog --verbosity=2
 
   deploy:
     name: Deploy to AWS EC2 (dev-api)
