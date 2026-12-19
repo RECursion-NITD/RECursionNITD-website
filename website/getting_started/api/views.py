@@ -1,9 +1,33 @@
+from django.shortcuts import get_object_or_404
 from rest_framework.generics import ListAPIView, RetrieveUpdateAPIView
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.permissions import IsAuthenticatedOrReadOnly
+from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from django.db.models import Prefetch
-from getting_started.models import Topic, SubTopic, Level
+from getting_started.models import LessonCompletion, Topic, SubTopic, Level
 from .serializers import LevelSerializer, SubTopicContentSerializer
+
+
+class ProgressView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        completed = LessonCompletion.objects.filter(user=request.user).values_list('lesson_id', flat=True)
+        return Response(list(completed), headers={'Cache-Control': 'private, no-store'})
+
+
+class LessonCompletionView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def put(self, request, subtopic_id):
+        lesson = get_object_or_404(SubTopic, pk=subtopic_id)
+        LessonCompletion.objects.get_or_create(user=request.user, lesson=lesson)
+        return Response(status=204)
+
+    def delete(self, request, subtopic_id):
+        LessonCompletion.objects.filter(user=request.user, lesson_id=subtopic_id).delete()
+        return Response(status=204)
 
 
 class LearningContentsPagination(PageNumberPagination):
