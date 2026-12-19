@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from utils.image_utils import process_image_upload
 
@@ -31,6 +32,17 @@ class SubTopic(models.Model):
 
     def __str__(self):
         return self.sub_topic
+
+
+class LessonCompletion(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    lesson = models.ForeignKey(SubTopic, on_delete=models.CASCADE)
+    completed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'lesson'], name='unique_lesson_completion'),
+        ]
 
 
 class Note(models.Model):
