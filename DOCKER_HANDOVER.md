@@ -57,17 +57,44 @@ docker compose exec web python manage.py createsuperuser
 bash scripts/backup.sh                # create portable backup tarball
 ```
 
+## Switching an Existing Non-Docker EC2 In-Place
+If you migrate on the **same** EC2 instance instead of launching a fresh one, stop and disable host Nginx and Gunicorn first so Caddy can bind ports `80` and `443`:
+```bash
+sudo systemctl stop nginx gunicorn
+sudo systemctl disable nginx gunicorn
+```
+
 ## Updating GitHub Actions Auto-Deploy After Switching to Docker
 Once you switch production from `gunicorn.service` to Docker Compose:
 1. Re-register the GitHub self-hosted runner (`--replace`) on the new EC2 with label `ec2-backend`.
-2. Update the `deploy` job step in `.github/workflows/deploy-backend.yml` to run:
-   ```bash
-   cd /home/ubuntu/RECursionNITD-website
-   git pull --ff-only origin dev-api
-   bash scripts/backup.sh
-   docker compose up -d --build
+2. Replace the `deploy` job steps in `.github/workflows/deploy-backend.yml` with the snippet below (leave the `test` job unchanged; `migrate` and `collectstatic` already run inside `docker/entrypoint.sh`):
+   ```yaml
+      - name: Pull, back up, and redeploy Docker Compose stack
+        run: |
+          set -euo pipefail
+          cd /home/ubuntu/RECursionNITD-website
+
+          BEFORE_SHA=$(git rev-parse HEAD)
+          git fetch origin dev-api
+          git checkout dev-api
+          git pull --ff-only origin dev-api
+          AFTER_SHA=$(git rev-parse HEAD)
+
+          bash scripts/backup.sh
+          ls -t backups/recursion_backup_*.tar.gz | tail -n +6 | xargs -r rm -f
+
+          docker compose up -d --build
+
+          if [ "$BEFORE_SHA" != "$AFTER_SHA" ] && git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" | grep -q 'seed_cs_core.py$'; then
+            docker compose exec -T web python manage.py seed_cs_core
+          fi
+          if [ "$BEFORE_SHA" != "$AFTER_SHA" ] && git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" | grep -q 'seed_labs.py$'; then
+            docker compose exec -T web python manage.py seed_labs
+          fi
+
+          sleep 5
+          curl -fsS --resolve api.recursionnitd.in:443:127.0.0.1 https://api.recursionnitd.in/api/labs/ > /dev/null || curl -fsS https://api.recursionnitd.in/api/labs/ > /dev/null
    ```
-   *(Migrations and `collectstatic` run automatically inside `docker/entrypoint.sh`!)*
 
 ---
 
