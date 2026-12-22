@@ -35,7 +35,7 @@ six==1.16.0
 social-auth-app-django==5.4.2
 social-auth-core==4.5.4
 soupsieve==2.3.2.post1
-sqlparse==0.4.4
+sqlparse==0.6.1
 typing_extensions==4.12.2
 tzdata==2024.2
 urllib3==2.1.0
