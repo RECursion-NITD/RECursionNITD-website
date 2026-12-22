@@ -27,7 +27,7 @@ class CsCoreAndLabsIntegrationTests(TestCase):
         cs_subtopics = SubTopic.objects.filter(
             level__Number__in=[11, 12, 13, 14]
         )
-        self.assertGreaterEqual(cs_subtopics.count(), 14)
+        self.assertGreaterEqual(cs_subtopics.count(), 15)
         mermaid_count = cs_subtopics.filter(note__Description__contains="```mermaid").distinct().count()
         self.assertEqual(mermaid_count, cs_subtopics.count())
 
@@ -44,17 +44,21 @@ class CsCoreAndLabsIntegrationTests(TestCase):
     def test_labs_list_and_filters(self):
         res = self.client.get("/api/labs/")
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.data["count"], 5)
+        self.assertEqual(res.data["count"], 10)
 
         sql_res = self.client.get("/api/labs/?type=sql")
         self.assertEqual(sql_res.status_code, 200)
-        self.assertEqual(sql_res.data["count"], 2)
+        self.assertEqual(sql_res.data["count"], 4)
 
         net_res = self.client.get("/api/labs/?category=Computer%20Networks")
         self.assertEqual(net_res.status_code, 200)
-        self.assertEqual(net_res.data["count"], 1)
+        self.assertEqual(net_res.data["count"], 2)
         self.assertEqual(
-            net_res.data["results"][0]["slug"], "cn-networking-http-dns-debug"
+            [item["slug"] for item in net_res.data["results"]],
+            [
+                "cn-networking-http-dns-debug",
+                "cn-network-outage-multi-host-debug",
+            ],
         )
 
     def test_sql_lab_run_safety_check_and_progress(self):
@@ -274,3 +278,206 @@ class CsCoreAndLabsIntegrationTests(TestCase):
         self.assertEqual(res.status_code, 200)
         allow_headers = res.get("Access-Control-Allow-Headers", "").lower()
         self.assertIn("x-lab-session", allow_headers)
+
+    def test_new_sql_labs_normalization_transactions_and_analytics(self):
+        norm_detail = self.client.get(
+            "/api/labs/dbms-sql-normalization-transactions/", **self.session_headers
+        )
+        self.assertEqual(norm_detail.status_code, 200)
+        norm_tasks = norm_detail.data["tasks"]
+
+        t1 = self.client.post(
+            "/api/labs/dbms-sql-normalization-transactions/check/",
+            {
+                "task_id": norm_tasks[0]["id"],
+                "query": (
+                    "SELECT dept_name, COUNT(DISTINCT dept_building) AS building_variants "
+                    "FROM raw_enrollments GROUP BY dept_name "
+                    "HAVING COUNT(DISTINCT dept_building) > 1 ORDER BY dept_name;"
+                ),
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(t1["passed"], t1)
+
+        t2 = self.client.post(
+            "/api/labs/dbms-sql-normalization-transactions/check/",
+            {
+                "task_id": norm_tasks[1]["id"],
+                "query": norm_tasks[1]["starter_code"],
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(t2["passed"], t2)
+
+        t3 = self.client.post(
+            "/api/labs/dbms-sql-normalization-transactions/check/",
+            {
+                "task_id": norm_tasks[2]["id"],
+                "query": norm_tasks[2]["starter_code"],
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(t3["passed"], t3)
+
+        t4 = self.client.post(
+            "/api/labs/dbms-sql-normalization-transactions/check/",
+            {
+                "task_id": norm_tasks[3]["id"],
+                "query": (
+                    "SELECT e1.course_code, s1.name AS student_a, s2.name AS student_b "
+                    "FROM enrollments e1 "
+                    "JOIN enrollments e2 ON e1.course_code = e2.course_code AND e1.student_id < e2.student_id "
+                    "JOIN students s1 ON e1.student_id = s1.id "
+                    "JOIN students s2 ON e2.student_id = s2.id "
+                    "ORDER BY e1.course_code, student_a, student_b;"
+                ),
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(t4["passed"], t4)
+
+        ana_detail = self.client.get(
+            "/api/labs/dbms-sql-analytics-optimization/", **self.session_headers
+        )
+        self.assertEqual(ana_detail.status_code, 200)
+        ana_tasks = ana_detail.data["tasks"]
+
+        a1 = self.client.post(
+            "/api/labs/dbms-sql-analytics-optimization/check/",
+            {
+                "task_id": ana_tasks[0]["id"],
+                "query": (
+                    "SELECT id, billed_at, amount, "
+                    "SUM(amount) OVER (ORDER BY billed_at ASC, id ASC) AS running_revenue "
+                    "FROM invoices WHERE status = 'paid' ORDER BY billed_at ASC, id ASC;"
+                ),
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(a1["passed"], a1)
+
+        a2 = self.client.post(
+            "/api/labs/dbms-sql-analytics-optimization/check/",
+            {
+                "task_id": ana_tasks[1]["id"],
+                "query": (
+                    "SELECT id, billed_at, amount, "
+                    "LAG(amount) OVER (ORDER BY billed_at ASC, id ASC) AS prev_amount "
+                    "FROM invoices WHERE user_id = 1 AND status = 'paid' "
+                    "ORDER BY billed_at ASC, id ASC;"
+                ),
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(a2["passed"], a2)
+
+        a3 = self.client.post(
+            "/api/labs/dbms-sql-analytics-optimization/check/",
+            {
+                "task_id": ana_tasks[2]["id"],
+                "query": ana_tasks[2]["starter_code"],
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(a3["passed"], a3)
+
+        a4 = self.client.post(
+            "/api/labs/dbms-sql-analytics-optimization/check/",
+            {
+                "task_id": ana_tasks[3]["id"],
+                "query": ana_tasks[3]["starter_code"],
+            },
+            format="json",
+            **self.session_headers,
+        ).data
+        self.assertTrue(a4["passed"], a4)
+
+    def test_new_terminal_labs_git_recovery_linux_triage_and_network_outage(self):
+        git_detail = self.client.get(
+            "/api/labs/git-recovery-diff-reset-hotfix/", **self.session_headers
+        )
+        self.assertEqual(git_detail.status_code, 200)
+        self.assertEqual(
+            git_detail.data["subtopic_name"], "Git Workflows, Branching & Recovery"
+        )
+        git_tasks = git_detail.data["tasks"]
+
+        for idx, cmd in enumerate([
+            "git diff",
+            "git restore --staged secrets.env && git status",
+            "git reset --hard HEAD~1",
+            "git branch -d feature/old-ui && git branch",
+        ]):
+            self.client.post(
+                "/api/labs/git-recovery-diff-reset-hotfix/run/",
+                {"command": cmd},
+                format="json",
+                **self.session_headers,
+            )
+            chk = self.client.post(
+                "/api/labs/git-recovery-diff-reset-hotfix/check/",
+                {"task_id": git_tasks[idx]["id"]},
+                format="json",
+                **self.session_headers,
+            ).data
+            self.assertTrue(chk["passed"], f"Git recovery task {idx + 1} failed: {chk}")
+
+        os_detail = self.client.get(
+            "/api/labs/os-linux-storage-logs-triage/", **self.session_headers
+        )
+        self.assertEqual(os_detail.status_code, 200)
+        os_tasks = os_detail.data["tasks"]
+
+        for idx, cmd in enumerate([
+            'find . -name "*.conf"',
+            "mv tmp/worker.conf config/worker.conf",
+            "grep ERR logs/api.log | sort | uniq -c > error_counts.txt",
+            "df -h && kill -9 742",
+        ]):
+            self.client.post(
+                "/api/labs/os-linux-storage-logs-triage/run/",
+                {"command": cmd},
+                format="json",
+                **self.session_headers,
+            )
+            chk = self.client.post(
+                "/api/labs/os-linux-storage-logs-triage/check/",
+                {"task_id": os_tasks[idx]["id"]},
+                format="json",
+                **self.session_headers,
+            ).data
+            self.assertTrue(chk["passed"], f"OS triage task {idx + 1} failed: {chk}")
+
+        net_detail = self.client.get(
+            "/api/labs/cn-network-outage-multi-host-debug/", **self.session_headers
+        )
+        self.assertEqual(net_detail.status_code, 200)
+        net_tasks = net_detail.data["tasks"]
+
+        for idx, cmd in enumerate([
+            "dig TXT recursionnitd.in",
+            "ping edge.ap-south.cdn.net",
+            "curl -I https://pay.recursionnitd.in/v1/charge",
+            "ss -tulnp && kill -9 615",
+        ]):
+            self.client.post(
+                "/api/labs/cn-network-outage-multi-host-debug/run/",
+                {"command": cmd},
+                format="json",
+                **self.session_headers,
+            )
+            chk = self.client.post(
+                "/api/labs/cn-network-outage-multi-host-debug/check/",
+                {"task_id": net_tasks[idx]["id"]},
+                format="json",
+                **self.session_headers,
+            ).data
+            self.assertTrue(chk["passed"], f"Network triage task {idx + 1} failed: {chk}")

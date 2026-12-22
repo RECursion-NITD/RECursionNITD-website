@@ -502,4 +502,37 @@ class Command(BaseCommand):
             ),
         )
 
+        sub = ensure_subtopic(lvl_sd, 'Dev Tools & Engineering Workflows', 'Git Workflows, Branching & Recovery')
+        upsert_note(
+            sub,
+            'The Three Trees, Safe Branching & Undoing Mistakes',
+            (
+                "Git models your repository around **Three Trees**: the **Working Directory**, the **Staging Index**, and the **HEAD Commit** (branch pointer).\n\n"
+                "### Essential Branching & Recovery Commands\n"
+                "- **Inspect changes**: `git status` shows tracked/untracked state; `git diff` compares working tree vs index.\n"
+                "- **Unstage safely**: `git restore --staged <file>` removes a file from staging without losing working-tree edits.\n"
+                "- **Rollback local commits**: `git reset --hard HEAD~1` moves the branch pointer back one commit and resets working files (use only on unpushed commits; use `git revert` on shared branches).\n"
+                "- **Branch & merge**: `git checkout -b feature/...` isolates work; `git merge <branch>` integrates it cleanly.\n\n"
+                "```mermaid\n"
+                "gitGraph\n"
+                "    commit id: \"init\"\n"
+                "    branch feature/auth\n"
+                "    commit id: \"add-auth\"\n"
+                "    checkout main\n"
+                "    merge feature/auth\n"
+                "    commit id: \"hotfix\"\n"
+                "```"
+            ),
+            (
+                "# Inspect pending edits before staging\n"
+                "git diff\n\n"
+                "# Accidentally ran git add .env? Unstage without deleting:\n"
+                "git restore --staged .env\n\n"
+                "# Undo the last local commit completely:\n"
+                "git reset --hard HEAD~1\n\n"
+                "# Remove merged stale branch:\n"
+                "git branch -d feature/old-branch"
+            ),
+        )
+
         self.stdout.write(self.style.SUCCESS('Successfully seeded CS Core SWE writeups with Mermaid diagrams (Levels 11-14)!'))
