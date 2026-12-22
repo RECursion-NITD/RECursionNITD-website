@@ -291,7 +291,7 @@ LABS_DATA = [
         'lab_type': 'terminal',
         'difficulty': 'Beginner',
         'estimated_minutes': 20,
-        'subtopic_title': 'OOP Pillars & SOLID Principles',
+        'subtopic_title': 'Git Workflows, Branching & Recovery',
         'order': 3,
         'summary': 'Hands-on Git workflow inside an interactive sandbox terminal: init, staging, branching, merging features, and undoing mistakes.',
         'scenario_markdown': (
@@ -571,6 +571,705 @@ LABS_DATA = [
                 'validation_rule': {
                     'command_history_regex': r'curl.*api\.recursionnitd\.in/api/health',
                     'last_output_contains': 'Access-Control-Allow-Origin',
+                },
+            },
+        ],
+    },
+    {
+        'title': 'SQL Lab 3: Normalization, Constraints & Transactions',
+        'slug': 'dbms-sql-normalization-transactions',
+        'category': 'DBMS & SQL',
+        'lab_type': 'sql',
+        'difficulty': 'Intermediate',
+        'estimated_minutes': 25,
+        'subtopic_title': 'ER Modeling & Normalization (1NF–BCNF)',
+        'order': 6,
+        'summary': 'Spot update anomalies in denormalized tables, execute an atomic multi-table transaction, build normalized views, and write self-joins.',
+        'scenario_markdown': (
+            "Your university portal stores `raw_enrollments` alongside normalized `students`, `courses`, and `enrollments` tables.\n"
+            "Identify normalization anomalies, wrap seat/fee updates inside a SQL `TRANSACTION`, expose a transcript `VIEW`, and query peer enrollments.\n\n"
+            "```mermaid\n"
+            "flowchart LR\n"
+            "    S[\"students (id, name, email, balance)\"] -->|\"1 : N\"| E[\"enrollments (id, student_id, course_code, grade)\"]\n"
+            "    C[\"courses (code, title, credits, seats_left)\"] -->|\"1 : N\"| E\n"
+            "```"
+        ),
+        'initial_state_json': {
+            'schema_sql': (
+                "CREATE TABLE raw_enrollments (\n"
+                "    id INTEGER PRIMARY KEY,\n"
+                "    student_name TEXT NOT NULL,\n"
+                "    dept_name TEXT NOT NULL,\n"
+                "    dept_building TEXT NOT NULL,\n"
+                "    course_code TEXT NOT NULL,\n"
+                "    credits INTEGER NOT NULL\n"
+                ");\n"
+                "CREATE TABLE students (\n"
+                "    id INTEGER PRIMARY KEY,\n"
+                "    name TEXT NOT NULL,\n"
+                "    email TEXT UNIQUE NOT NULL,\n"
+                "    balance INTEGER NOT NULL CHECK (balance >= 0)\n"
+                ");\n"
+                "CREATE TABLE courses (\n"
+                "    code TEXT PRIMARY KEY,\n"
+                "    title TEXT NOT NULL,\n"
+                "    credits INTEGER NOT NULL CHECK (credits BETWEEN 1 AND 5),\n"
+                "    seats_left INTEGER NOT NULL CHECK (seats_left >= 0)\n"
+                ");\n"
+                "CREATE TABLE enrollments (\n"
+                "    id INTEGER PRIMARY KEY,\n"
+                "    student_id INTEGER NOT NULL REFERENCES students(id),\n"
+                "    course_code TEXT NOT NULL REFERENCES courses(code),\n"
+                "    grade INTEGER\n"
+                ");\n"
+            ),
+            'seed_sql': (
+                "INSERT INTO raw_enrollments VALUES\n"
+                "(1, 'Aarav', 'CSE', 'AB-1', 'CS301', 4),\n"
+                "(2, 'Diya', 'CSE', 'Academic Block 1', 'CS301', 4),\n"
+                "(3, 'Kabir', 'ECE', 'AB-2', 'EC201', 3),\n"
+                "(4, 'Meera', 'CSE', 'AB-1', 'CS201', 3);\n\n"
+                "INSERT INTO students VALUES\n"
+                "(1, 'Aarav', 'aarav@nitdgp.ac.in', 2000),\n"
+                "(2, 'Diya', 'diya@nitdgp.ac.in', 1500),\n"
+                "(3, 'Kabir', 'kabir@nitdgp.ac.in', 900),\n"
+                "(4, 'Meera', 'meera@nitdgp.ac.in', 400);\n\n"
+                "INSERT INTO courses VALUES\n"
+                "('CS301', 'Database Systems', 4, 2),\n"
+                "('CS201', 'Operating Systems', 3, 5),\n"
+                "('EC201', 'Computer Networks', 3, 4);\n\n"
+                "INSERT INTO enrollments VALUES\n"
+                "(1, 1, 'CS301', 92),\n"
+                "(2, 1, 'CS201', 88),\n"
+                "(3, 3, 'EC201', 85),\n"
+                "(4, 4, 'CS301', 90);\n"
+            ),
+            'starter_query': 'SELECT * FROM raw_enrollments;',
+        },
+        'tasks': [
+            {
+                'order': 1,
+                'title': 'Detect update anomalies in raw_enrollments',
+                'instruction': (
+                    "Because `raw_enrollments` is not in 2NF/3NF, `(dept_name, dept_building)` is repeated per row.\n"
+                    "Find any `dept_name` with **more than 1 distinct** `dept_building` value. Return `(dept_name, building_variants)` ordered by `dept_name`."
+                ),
+                'hint': 'GROUP BY dept_name HAVING COUNT(DISTINCT dept_building) > 1',
+                'starter_code': (
+                    "SELECT dept_name, COUNT(DISTINCT dept_building) AS building_variants\n"
+                    "FROM raw_enrollments\n"
+                    "-- Add GROUP BY and HAVING\n"
+                ),
+                'validation_rule': {
+                    'mode': 'rows_exact',
+                    'must_contain': ['GROUP BY', 'HAVING'],
+                    'reference_sql': (
+                        "SELECT dept_name, COUNT(DISTINCT dept_building) AS building_variants "
+                        "FROM raw_enrollments "
+                        "GROUP BY dept_name HAVING COUNT(DISTINCT dept_building) > 1 "
+                        "ORDER BY dept_name;"
+                    ),
+                },
+            },
+            {
+                'order': 2,
+                'title': 'Enroll Diya in CS301 inside an atomic transaction',
+                'instruction': (
+                    "Inside `BEGIN TRANSACTION;` ... `COMMIT;`, enroll student `id = 2` (Diya) into `'CS301'` with `id = 10` and `grade = NULL`: "
+                    "decrement `courses.seats_left` by `1` for `'CS301'`, deduct `500` from Diya's `students.balance`, and insert the row into `enrollments`. "
+                    "Finish with a `SELECT s.name, s.balance, c.code, c.seats_left` query for Diya and `'CS301'`."
+                ),
+                'hint': 'Run UPDATE courses, UPDATE students, INSERT INTO enrollments inside BEGIN TRANSACTION / COMMIT, then SELECT the updated join row.',
+                'starter_code': (
+                    "BEGIN TRANSACTION;\n"
+                    "UPDATE courses SET seats_left = seats_left - 1 WHERE code = 'CS301' AND seats_left > 0;\n"
+                    "UPDATE students SET balance = balance - 500 WHERE id = 2 AND balance >= 500;\n"
+                    "INSERT INTO enrollments (id, student_id, course_code, grade) VALUES (10, 2, 'CS301', NULL);\n"
+                    "COMMIT;\n"
+                    "SELECT s.name, s.balance, c.code, c.seats_left\n"
+                    "FROM students s\n"
+                    "JOIN enrollments e ON s.id = e.student_id\n"
+                    "JOIN courses c ON e.course_code = c.code\n"
+                    "WHERE s.id = 2 AND c.code = 'CS301';"
+                ),
+                'validation_rule': {
+                    'mode': 'rows_exact',
+                    'must_contain': ['BEGIN', 'COMMIT'],
+                    'reference_sql': (
+                        "BEGIN TRANSACTION;"
+                        "UPDATE courses SET seats_left = seats_left - 1 WHERE code = 'CS301' AND seats_left > 0;"
+                        "UPDATE students SET balance = balance - 500 WHERE id = 2 AND balance >= 500;"
+                        "INSERT INTO enrollments (id, student_id, course_code, grade) VALUES (10, 2, 'CS301', NULL);"
+                        "COMMIT;"
+                        "SELECT s.name, s.balance, c.code, c.seats_left "
+                        "FROM students s JOIN enrollments e ON s.id = e.student_id JOIN courses c ON e.course_code = c.code "
+                        "WHERE s.id = 2 AND c.code = 'CS301';"
+                    ),
+                },
+            },
+            {
+                'order': 3,
+                'title': 'Build a normalized student_credits VIEW',
+                'instruction': (
+                    "Create a view named `student_credits` returning `(student_id, name, total_credits)` for **all students** "
+                    "(use `LEFT JOIN` and `COALESCE(SUM(c.credits), 0)`), then select everything from `student_credits` ordered by `student_id`."
+                ),
+                'hint': 'CREATE VIEW student_credits AS SELECT s.id AS student_id, s.name, COALESCE(SUM(c.credits), 0) AS total_credits ...',
+                'starter_code': (
+                    "CREATE VIEW student_credits AS\n"
+                    "SELECT s.id AS student_id, s.name, COALESCE(SUM(c.credits), 0) AS total_credits\n"
+                    "FROM students s\n"
+                    "LEFT JOIN enrollments e ON s.id = e.student_id\n"
+                    "LEFT JOIN courses c ON e.course_code = c.code\n"
+                    "GROUP BY s.id, s.name;\n\n"
+                    "SELECT student_id, name, total_credits FROM student_credits ORDER BY student_id;"
+                ),
+                'validation_rule': {
+                    'mode': 'rows_exact',
+                    'must_contain': ['CREATE VIEW', 'LEFT JOIN'],
+                    'reference_sql': (
+                        "CREATE VIEW student_credits AS "
+                        "SELECT s.id AS student_id, s.name, COALESCE(SUM(c.credits), 0) AS total_credits "
+                        "FROM students s "
+                        "LEFT JOIN enrollments e ON s.id = e.student_id "
+                        "LEFT JOIN courses c ON e.course_code = c.code "
+                        "GROUP BY s.id, s.name;"
+                        "SELECT student_id, name, total_credits FROM student_credits ORDER BY student_id;"
+                    ),
+                },
+            },
+            {
+                'order': 4,
+                'title': 'Find classmate pairs sharing a course (Self-Join)',
+                'instruction': (
+                    "Use a self-join on `enrollments` (`e1.course_code = e2.course_code AND e1.student_id < e2.student_id`) "
+                    "to list distinct pairs of students enrolled in the same course: `(course_code, student_a, student_b)` ordered by `course_code, student_a, student_b`."
+                ),
+                'hint': 'Join enrollments e1 and enrollments e2, then join students twice (s1 and s2).',
+                'starter_code': '',
+                'validation_rule': {
+                    'mode': 'rows_exact',
+                    'must_contain': ['JOIN'],
+                    'reference_sql': (
+                        "SELECT e1.course_code, s1.name AS student_a, s2.name AS student_b "
+                        "FROM enrollments e1 "
+                        "JOIN enrollments e2 ON e1.course_code = e2.course_code AND e1.student_id < e2.student_id "
+                        "JOIN students s1 ON e1.student_id = s1.id "
+                        "JOIN students s2 ON e2.student_id = s2.id "
+                        "ORDER BY e1.course_code, student_a, student_b;"
+                    ),
+                },
+            },
+        ],
+    },
+    {
+        'title': 'SQL Lab 4: Retention Cohorts, Running Totals & Query Optimization',
+        'slug': 'dbms-sql-analytics-optimization',
+        'category': 'DBMS & SQL',
+        'lab_type': 'sql',
+        'difficulty': 'Advanced',
+        'estimated_minutes': 30,
+        'subtopic_title': 'SQL Joins, Aggregations & Window Functions',
+        'order': 7,
+        'summary': 'Write production SaaS analytics SQL: running revenue sums, LAG() billing deltas, CASE WHEN cohorts, and composite index tuning.',
+        'scenario_markdown': (
+            "You are analyzing billing and telemetry tables (`saas_users`, `invoices`, `events`).\n"
+            "Combine **Window Functions** (`SUM() OVER`, `LAG()`) with **Conditional Aggregation** and **Composite Indexing**.\n\n"
+            "```mermaid\n"
+            "flowchart LR\n"
+            "    U[\"saas_users (id, name, plan, signup_date)\"] -->|\"1 : N\"| I[\"invoices (id, user_id, amount, billed_at, status)\"]\n"
+            "    U -->|\"1 : N\"| E[\"events (id, user_id, event_name, created_at)\"]\n"
+            "```"
+        ),
+        'initial_state_json': {
+            'schema_sql': (
+                "CREATE TABLE saas_users (\n"
+                "    id INTEGER PRIMARY KEY,\n"
+                "    name TEXT NOT NULL,\n"
+                "    plan TEXT NOT NULL,\n"
+                "    signup_date TEXT NOT NULL\n"
+                ");\n"
+                "CREATE TABLE invoices (\n"
+                "    id INTEGER PRIMARY KEY,\n"
+                "    user_id INTEGER NOT NULL REFERENCES saas_users(id),\n"
+                "    amount INTEGER NOT NULL,\n"
+                "    billed_at TEXT NOT NULL,\n"
+                "    status TEXT NOT NULL\n"
+                ");\n"
+                "CREATE TABLE events (\n"
+                "    id INTEGER PRIMARY KEY,\n"
+                "    user_id INTEGER NOT NULL,\n"
+                "    event_name TEXT NOT NULL,\n"
+                "    created_at TEXT NOT NULL\n"
+                ");\n"
+            ),
+            'seed_sql': (
+                "INSERT INTO saas_users VALUES\n"
+                "(1, 'Ananya', 'Team', '2026-08-01'),\n"
+                "(2, 'Vikram', 'Pro', '2026-08-15'),\n"
+                "(3, 'Neha', 'Pro', '2026-09-03');\n\n"
+                "INSERT INTO invoices VALUES\n"
+                "(11, 1, 1200, '2026-09-01', 'paid'),\n"
+                "(12, 2, 500, '2026-09-05', 'paid'),\n"
+                "(13, 3, 500, '2026-09-10', 'failed'),\n"
+                "(14, 1, 1800, '2026-10-01', 'paid'),\n"
+                "(15, 2, 500, '2026-10-05', 'failed'),\n"
+                "(16, 1, 2400, '2026-11-01', 'paid');\n\n"
+                "INSERT INTO events VALUES\n"
+                "(1, 101, 'login', '2026-11-01T09:00:00Z'),\n"
+                "(2, 101, 'run_sql', '2026-11-01T09:05:00Z'),\n"
+                "(3, 102, 'login', '2026-11-01T09:10:00Z'),\n"
+                "(4, 101, 'submit_task', '2026-11-01T09:15:00Z');\n"
+            ),
+            'starter_query': 'SELECT * FROM invoices ORDER BY billed_at, id;',
+        },
+        'tasks': [
+            {
+                'order': 1,
+                'title': 'Cumulative paid revenue running total',
+                'instruction': (
+                    "For `status = 'paid'` invoices only, return `(id, billed_at, amount, running_revenue)` using "
+                    "`SUM(amount) OVER (ORDER BY billed_at ASC, id ASC)`, sorted by `billed_at ASC, id ASC`."
+                ),
+                'hint': "SELECT id, billed_at, amount, SUM(amount) OVER (ORDER BY billed_at ASC, id ASC) AS running_revenue FROM invoices WHERE status = 'paid' ...",
+                'starter_code': (
+                    "SELECT id, billed_at, amount,\n"
+                    "       SUM(amount) OVER (ORDER BY billed_at ASC, id ASC) AS running_revenue\n"
+                    "FROM invoices\n"
+                    "-- Filter paid status and order rows\n"
+                ),
+                'validation_rule': {
+                    'mode': 'rows_exact',
+                    'must_contain': ['SUM', 'OVER'],
+                    'reference_sql': (
+                        "SELECT id, billed_at, amount, "
+                        "SUM(amount) OVER (ORDER BY billed_at ASC, id ASC) AS running_revenue "
+                        "FROM invoices WHERE status = 'paid' "
+                        "ORDER BY billed_at ASC, id ASC;"
+                    ),
+                },
+            },
+            {
+                'order': 2,
+                'title': 'Previous invoice comparison with LAG()',
+                'instruction': (
+                    "For `user_id = 1` and `status = 'paid'`, return `(id, billed_at, amount, prev_amount)` "
+                    "using `LAG(amount) OVER (ORDER BY billed_at ASC, id ASC)`."
+                ),
+                'hint': 'LAG(amount) OVER (ORDER BY billed_at ASC, id ASC) AS prev_amount',
+                'starter_code': '',
+                'validation_rule': {
+                    'mode': 'rows_exact',
+                    'must_contain': ['LAG', 'OVER'],
+                    'reference_sql': (
+                        "SELECT id, billed_at, amount, "
+                        "LAG(amount) OVER (ORDER BY billed_at ASC, id ASC) AS prev_amount "
+                        "FROM invoices WHERE user_id = 1 AND status = 'paid' "
+                        "ORDER BY billed_at ASC, id ASC;"
+                    ),
+                },
+            },
+            {
+                'order': 3,
+                'title': 'Monthly paid vs failed funnel (CASE WHEN)',
+                'instruction': (
+                    "Group `invoices` by `substr(billed_at, 1, 7) AS month` and return "
+                    "`(month, paid_count, failed_count, paid_revenue)` sorted by `month ASC`."
+                ),
+                'hint': "Use SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) and similar CASE expressions.",
+                'starter_code': (
+                    "SELECT substr(billed_at, 1, 7) AS month,\n"
+                    "       SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid_count,\n"
+                    "       SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count,\n"
+                    "       SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END) AS paid_revenue\n"
+                    "FROM invoices\n"
+                    "GROUP BY substr(billed_at, 1, 7)\n"
+                    "ORDER BY month ASC;"
+                ),
+                'validation_rule': {
+                    'mode': 'rows_exact',
+                    'must_contain': ['CASE', 'GROUP BY'],
+                    'reference_sql': (
+                        "SELECT substr(billed_at, 1, 7) AS month, "
+                        "SUM(CASE WHEN status = 'paid' THEN 1 ELSE 0 END) AS paid_count, "
+                        "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed_count, "
+                        "SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END) AS paid_revenue "
+                        "FROM invoices GROUP BY substr(billed_at, 1, 7) ORDER BY month ASC;"
+                    ),
+                },
+            },
+            {
+                'order': 4,
+                'title': 'Speed up timeline queries with a composite index',
+                'instruction': (
+                    "Create a composite index on `events(user_id, created_at)` and inspect `EXPLAIN QUERY PLAN` for:\n"
+                    "`SELECT event_name, created_at FROM events WHERE user_id = 101 ORDER BY created_at DESC;`"
+                ),
+                'hint': 'CREATE INDEX idx_events_user_time ON events(user_id, created_at);',
+                'starter_code': (
+                    "CREATE INDEX idx_events_user_time ON events(user_id, created_at);\n"
+                    "EXPLAIN QUERY PLAN SELECT event_name, created_at FROM events WHERE user_id = 101 ORDER BY created_at DESC;"
+                ),
+                'validation_rule': {
+                    'mode': 'explain_uses_index',
+                    'must_contain': ['CREATE INDEX'],
+                    'target_select': 'SELECT event_name, created_at FROM events WHERE user_id = 101 ORDER BY created_at DESC',
+                },
+            },
+        ],
+    },
+    {
+        'title': 'Git Recovery: Diff, Unstage, Reset & Emergency Hotfix',
+        'slug': 'git-recovery-diff-reset-hotfix',
+        'category': 'Git & Dev Tools',
+        'lab_type': 'terminal',
+        'difficulty': 'Intermediate',
+        'estimated_minutes': 20,
+        'subtopic_title': 'Git Workflows, Branching & Recovery',
+        'order': 8,
+        'summary': 'Recover cleanly from real Git mistakes inside /home/coder/checkout-api: review diffs, unstage leaked secrets, reset a broken commit, and prune old branches.',
+        'scenario_markdown': (
+            "Emergency inside `/home/coder/checkout-api`! Someone accidentally staged `secrets.env`, left unreviewed edits in `payment.py`, and committed `DEBUG = True` onto `main`.\n\n"
+            "```mermaid\n"
+            "gitGraph\n"
+            "    commit id: \"c1a0001 init\"\n"
+            "    branch feature/old-ui\n"
+            "    checkout main\n"
+            "    commit id: \"c2b0002 timeout\"\n"
+            "    commit id: \"c3c0003 oops-debug\"\n"
+            "```"
+        ),
+        'initial_state_json': {
+            'cwd': '/home/coder/checkout-api',
+            'dirs': ['/home', '/home/coder', '/home/coder/checkout-api'],
+            'files': {
+                '/home/coder/checkout-api/app.py': {'content': 'from config import DEBUG\nprint("boot", DEBUG)\n', 'mode': '644'},
+                '/home/coder/checkout-api/config.py': {'content': 'DEBUG = True\nTIMEOUT_MS = 3000\n', 'mode': '644'},
+                '/home/coder/checkout-api/payment.py': {'content': 'TAX_RATE = 0.18\n', 'mode': '644'},
+                '/home/coder/checkout-api/secrets.env': {'content': 'SECRET_KEY=prod_live_999\n', 'mode': '600'},
+            },
+            'git': {
+                'initialized': True,
+                'root': '/home/coder/checkout-api',
+                'head': 'main',
+                'branches': {
+                    'main': 'c3c0003',
+                    'feature/old-ui': 'c1a0001',
+                },
+                'commit_order': ['c1a0001', 'c2b0002', 'c3c0003'],
+                'commits': {
+                    'c1a0001': {
+                        'hash': 'c1a0001',
+                        'message': 'init checkout api',
+                        'parent': None,
+                        'branch': 'main',
+                        'snapshot': {
+                            'app.py': 'from config import DEBUG\nprint("boot", DEBUG)\n',
+                            'config.py': 'DEBUG = False\n',
+                            'payment.py': 'TAX_RATE = 0.12\n',
+                        },
+                    },
+                    'c2b0002': {
+                        'hash': 'c2b0002',
+                        'message': 'add payment timeout guard',
+                        'parent': 'c1a0001',
+                        'branch': 'main',
+                        'snapshot': {
+                            'app.py': 'from config import DEBUG\nprint("boot", DEBUG)\n',
+                            'config.py': 'DEBUG = False\nTIMEOUT_MS = 3000\n',
+                            'payment.py': 'TAX_RATE = 0.12\n',
+                        },
+                    },
+                    'c3c0003': {
+                        'hash': 'c3c0003',
+                        'message': 'oops: enable debug logging in prod',
+                        'parent': 'c2b0002',
+                        'branch': 'main',
+                        'snapshot': {
+                            'app.py': 'from config import DEBUG\nprint("boot", DEBUG)\n',
+                            'config.py': 'DEBUG = True\nTIMEOUT_MS = 3000\n',
+                            'payment.py': 'TAX_RATE = 0.12\n',
+                        },
+                    },
+                },
+                'staged': {
+                    'secrets.env': 'SECRET_KEY=prod_live_999\n',
+                },
+                'workdir': {
+                    'app.py': 'from config import DEBUG\nprint("boot", DEBUG)\n',
+                    'config.py': 'DEBUG = True\nTIMEOUT_MS = 3000\n',
+                    'payment.py': 'TAX_RATE = 0.18\n',
+                    'secrets.env': 'SECRET_KEY=prod_live_999\n',
+                },
+                'merged_branches': [],
+            },
+        },
+        'tasks': [
+            {
+                'order': 1,
+                'title': 'Inspect unstaged working-tree edits with git diff',
+                'instruction': 'Run `git diff` to see what changed in `payment.py` relative to `HEAD`.',
+                'hint': 'git diff',
+                'starter_code': 'git diff',
+                'validation_rule': {
+                    'command_history_regex': r'git\s+diff',
+                    'last_output_contains': 'TAX_RATE',
+                },
+            },
+            {
+                'order': 2,
+                'title': 'Unstage secrets.env safely with git restore --staged',
+                'instruction': 'Remove `secrets.env` from the staging index without deleting it (`git restore --staged secrets.env`), then run `git status` to confirm.',
+                'hint': 'git restore --staged secrets.env && git status',
+                'starter_code': 'git restore --staged secrets.env && git status',
+                'validation_rule': {
+                    'command_history_regex': r'git\s+restore\s+--staged',
+                    'last_output_contains': 'Untracked files',
+                },
+            },
+            {
+                'order': 3,
+                'title': 'Roll back main to c2b0002 with git reset --hard HEAD~1',
+                'instruction': 'Discard commit `c3c0003` (`DEBUG = True`) and dirty edits by running `git reset --hard HEAD~1`.',
+                'hint': 'git reset --hard HEAD~1',
+                'starter_code': 'git reset --hard HEAD~1',
+                'validation_rule': {
+                    'command_history_regex': r'git\s+reset\s+--hard\s+HEAD~1',
+                    'file_contains': {'path': '/home/coder/checkout-api/config.py', 'substring': 'DEBUG = False'},
+                    'git_clean_working_tree': True,
+                },
+            },
+            {
+                'order': 4,
+                'title': 'Delete obsolete branch feature/old-ui',
+                'instruction': 'Remove the stale `feature/old-ui` branch using `git branch -d feature/old-ui` and list remaining branches with `git branch`.',
+                'hint': 'git branch -d feature/old-ui && git branch',
+                'starter_code': 'git branch -d feature/old-ui && git branch',
+                'validation_rule': {
+                    'command_history_regex': r'git\s+branch\s+-[dD]\s+feature/old-ui',
+                    'last_output_contains': '* main',
+                },
+            },
+        ],
+    },
+    {
+        'title': 'Linux Incident Lab 2: Storage, Service Logs & Recovery',
+        'slug': 'os-linux-storage-logs-triage',
+        'category': 'Operating Systems',
+        'lab_type': 'terminal',
+        'difficulty': 'Intermediate',
+        'estimated_minutes': 25,
+        'subtopic_title': 'Virtual Memory, Paging & TLB',
+        'order': 9,
+        'summary': 'Triage a degraded production node inside /home/coder/prod: locate misplaced configs with find, aggregate error logs with sort | uniq -c, and stop a memory leak.',
+        'scenario_markdown': (
+            "Your production host inside `/home/coder/prod` is throwing intermittent errors and memory pressure is climbing.\n"
+            "Use `find`, `mv`, `grep ... | sort | uniq -c`, `df -h`, and `kill -9` to recover the service.\n\n"
+            "```mermaid\n"
+            "flowchart LR\n"
+            "    Find[\"find . -name '*.conf'\"] --> Fix[\"mv tmp/worker.conf config/\"]\n"
+            "    Logs[\"logs/api.log\"] --> Pipe[\"grep ERR | sort | uniq -c > error_counts.txt\"]\n"
+            "    Proc[\"ps aux + df -h\"] --> Kill[\"kill -9 leaky worker\"]\n"
+            "```"
+        ),
+        'initial_state_json': {
+            'cwd': '/home/coder/prod',
+            'dirs': [
+                '/home',
+                '/home/coder',
+                '/home/coder/prod',
+                '/home/coder/prod/logs',
+                '/home/coder/prod/config',
+                '/home/coder/prod/tmp',
+            ],
+            'files': {
+                '/home/coder/prod/tmp/worker.conf': {
+                    'content': 'MAX_WORKERS=8\nQUEUE_LIMIT=256\n',
+                    'mode': '644',
+                },
+                '/home/coder/prod/config/app.conf': {
+                    'content': 'PORT=8000\nENV=production\n',
+                    'mode': '644',
+                },
+                '/home/coder/prod/logs/api.log': {
+                    'content': (
+                        "INFO startup complete\n"
+                        "ERR timeout upstream=db-1\n"
+                        "ERR auth token expired\n"
+                        "ERR timeout upstream=db-1\n"
+                        "INFO healthcheck ok\n"
+                        "ERR timeout upstream=cache-2\n"
+                        "ERR timeout upstream=db-1\n"
+                    ),
+                    'mode': '644',
+                },
+            },
+            'processes': [
+                {'user': 'root', 'pid': 1, 'cpu': '0.1', 'mem': '0.4', 'stat': 'Ss', 'command': '/sbin/init'},
+                {'user': 'ubuntu', 'pid': 301, 'cpu': '2.4', 'mem': '8.2', 'stat': 'S', 'command': 'gunicorn: master [api.wsgi]'},
+                {'user': 'ubuntu', 'pid': 742, 'cpu': '19.5', 'mem': '78.4', 'stat': 'R', 'command': 'python3 leak_cache.py --no-evict'},
+            ],
+            'sockets': [
+                {'proto': 'tcp', 'state': 'LISTEN', 'addr': '127.0.0.1', 'port': 8000, 'process': 'gunicorn', 'pid': 301},
+            ],
+        },
+        'tasks': [
+            {
+                'order': 1,
+                'title': 'Locate all .conf files in the workspace',
+                'instruction': 'Run `find . -name "*.conf"` inside `/home/coder/prod` to find where `worker.conf` was misplaced.',
+                'hint': 'find . -name "*.conf"',
+                'starter_code': 'find . -name "*.conf"',
+                'validation_rule': {
+                    'command_history_regex': r'find.*-name.*\.conf',
+                    'last_output_contains': 'worker.conf',
+                },
+            },
+            {
+                'order': 2,
+                'title': 'Move worker.conf into config/',
+                'instruction': 'Move `/home/coder/prod/tmp/worker.conf` into `/home/coder/prod/config/worker.conf`.',
+                'hint': 'mv tmp/worker.conf config/worker.conf',
+                'starter_code': 'mv tmp/worker.conf config/worker.conf',
+                'validation_rule': {
+                    'file_exists': '/home/coder/prod/config/worker.conf',
+                    'file_contains': {'path': '/home/coder/prod/config/worker.conf', 'substring': 'MAX_WORKERS=8'},
+                },
+            },
+            {
+                'order': 3,
+                'title': 'Count unique ERR lines in logs/api.log',
+                'instruction': 'Filter `ERR` lines from `logs/api.log`, sort them, count frequencies with `uniq -c`, and redirect to `error_counts.txt`.',
+                'hint': 'grep ERR logs/api.log | sort | uniq -c > error_counts.txt',
+                'starter_code': 'grep ERR logs/api.log | sort | uniq -c > error_counts.txt',
+                'validation_rule': {
+                    'file_exists': '/home/coder/prod/error_counts.txt',
+                    'file_contains': {'path': '/home/coder/prod/error_counts.txt', 'substring': '3 ERR timeout upstream=db-1'},
+                },
+            },
+            {
+                'order': 4,
+                'title': 'Check disk usage & terminate memory-leaking worker',
+                'instruction': 'Inspect disk headroom with `df -h`, find the high-memory process with `ps aux`, and terminate `leak_cache.py` (`kill -9 742`).',
+                'hint': 'df -h && ps aux, then kill -9 742',
+                'starter_code': 'df -h && ps aux',
+                'validation_rule': {
+                    'command_history_regex': r'\bdf\b',
+                    'process_killed': 742,
+                },
+            },
+        ],
+    },
+    {
+        'title': 'Network Incident Lab 2: Multi-Host DNS, Sockets & 502/404 Triage',
+        'slug': 'cn-network-outage-multi-host-debug',
+        'category': 'Computer Networks',
+        'lab_type': 'terminal',
+        'difficulty': 'Advanced',
+        'estimated_minutes': 25,
+        'subtopic_title': 'TCP vs UDP, 3-Way Handshake & Congestion Control',
+        'order': 10,
+        'summary': 'Diagnose a payments API 502 outage: verify TXT/SPF DNS records, ping edge CDN targets, inspect HTTP failure headers, and clear a port-8080 socket conflict.',
+        'scenario_markdown': (
+            "Customers see `502 Bad Gateway` on `https://pay.recursionnitd.in/v1/charge`!\n"
+            "Trace the path step-by-step using `dig TXT`, `ping`, `curl -I`, and `ss -tulnp` to uncover the rogue process holding port `8080`.\n\n"
+            "```mermaid\n"
+            "sequenceDiagram\n"
+            "    participant Client\n"
+            "    participant Edge as pay.recursionnitd.in\n"
+            "    participant Old as Stale old-proxy (:8080)\n"
+            "    Client->>Edge: POST /v1/charge\n"
+            "    Edge->>Old: Proxy upstream :8080\n"
+            "    Old--xEdge: Broken pipe / misrouted\n"
+            "    Edge-->>Client: HTTP 502 Bad Gateway\n"
+            "```"
+        ),
+        'initial_state_json': {
+            'cwd': '/home/coder',
+            'dirs': ['/home', '/home/coder'],
+            'files': {},
+            'dns': {
+                'pay.recursionnitd.in': {'CNAME': ['edge.ap-south.cdn.net']},
+                'edge.ap-south.cdn.net': {'A': ['13.232.45.10']},
+                'recursionnitd.in': {
+                    'TXT': ['v=spf1 include:_spf.zoho.com ~all'],
+                    'MX': ['10 mx.zoho.com'],
+                },
+            },
+            'processes': [
+                {'user': 'root', 'pid': 210, 'cpu': '0.8', 'mem': '1.5', 'stat': 'Ss', 'command': 'nginx: master process'},
+                {'user': 'ubuntu', 'pid': 488, 'cpu': '1.4', 'mem': '3.2', 'stat': 'S', 'command': 'node checkout-api.js --port 9001'},
+                {'user': 'ubuntu', 'pid': 615, 'cpu': '0.5', 'mem': '1.8', 'stat': 'S', 'command': 'old-proxy --bind 127.0.0.1:8080'},
+            ],
+            'sockets': [
+                {'proto': 'tcp', 'state': 'LISTEN', 'addr': '0.0.0.0', 'port': 443, 'process': 'nginx', 'pid': 210},
+                {'proto': 'tcp', 'state': 'LISTEN', 'addr': '127.0.0.1', 'port': 9001, 'process': 'checkout-api', 'pid': 488},
+                {'proto': 'tcp', 'state': 'LISTEN', 'addr': '127.0.0.1', 'port': 8080, 'process': 'old-proxy', 'pid': 615},
+            ],
+            'http': {
+                'https://pay.recursionnitd.in/v1/charge': {
+                    'status': '502 Bad Gateway',
+                    'headers': {
+                        'Server': 'nginx',
+                        'X-Upstream-Port': '8080',
+                        'Retry-After': '30',
+                    },
+                    'body': '{"error":"upstream connection reset on 8080"}',
+                },
+                'https://pay.recursionnitd.in/v1/status': {
+                    'status': '200 OK',
+                    'headers': {
+                        'Server': 'nginx',
+                        'Cache-Control': 'max-age=60, public',
+                        'X-Region': 'ap-south-1',
+                    },
+                    'body': '{"gateway":"up","upstream_port":9001}',
+                },
+            },
+        },
+        'tasks': [
+            {
+                'order': 1,
+                'title': 'Inspect TXT / SPF DNS record for recursionnitd.in',
+                'instruction': 'Query `TXT` records for `recursionnitd.in` using `dig TXT recursionnitd.in`.',
+                'hint': 'dig TXT recursionnitd.in',
+                'starter_code': 'dig TXT recursionnitd.in',
+                'validation_rule': {
+                    'command_history_regex': r'(dig|nslookup).*TXT.*recursionnitd\.in',
+                    'last_output_contains': 'v=spf1',
+                },
+            },
+            {
+                'order': 2,
+                'title': 'Verify reachability to CDN edge host with ping',
+                'instruction': 'Ping `edge.ap-south.cdn.net` (`ping edge.ap-south.cdn.net`) and verify its resolved IP address.',
+                'hint': 'ping edge.ap-south.cdn.net',
+                'starter_code': 'ping edge.ap-south.cdn.net',
+                'validation_rule': {
+                    'command_history_regex': r'ping.*edge\.ap-south\.cdn\.net',
+                    'last_output_contains': '13.232.45.10',
+                },
+            },
+            {
+                'order': 3,
+                'title': 'Audit failing HTTP response headers on /v1/charge',
+                'instruction': 'Run `curl -I https://pay.recursionnitd.in/v1/charge` to inspect the `502 Bad Gateway` and upstream port headers.',
+                'hint': 'curl -I https://pay.recursionnitd.in/v1/charge',
+                'starter_code': 'curl -I https://pay.recursionnitd.in/v1/charge',
+                'validation_rule': {
+                    'command_history_regex': r'curl\s+-[Ii].*pay\.recursionnitd\.in/v1/charge',
+                    'last_output_contains': '502 Bad Gateway',
+                },
+            },
+            {
+                'order': 4,
+                'title': 'Trace port 8080 owner & kill stale old-proxy process',
+                'instruction': 'Run `ss -tulnp` to locate which PID holds port `8080`, then terminate it with `kill -9 615`.',
+                'hint': 'ss -tulnp, then kill -9 615',
+                'starter_code': 'ss -tulnp',
+                'validation_rule': {
+                    'command_history_regex': r'\b(ss|netstat)\b',
+                    'process_killed': 615,
                 },
             },
         ],
