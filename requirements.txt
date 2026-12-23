@@ -1,7 +1,7 @@
 # Use Python 3.11 (3.11.1 to be specific)
 asgiref==3.8.1
 beautifulsoup4==4.11.1
-certifi==2023.11.17
+certifi==2026.10.18
 cffi==1.17.1
 charset-normalizer==2.1.1
 cryptography==43.0.3
