@@ -17,7 +17,7 @@ djangorestframework==3.14.0
 djangorestframework-simplejwt==5.2.2
 html2markdown==0.1.7
 idna==3.4
-Markdown==3.4.1
+Markdown==3.8.1
 mysqlclient==2.2.7
 oauthlib==3.2.2
 Pillow==13.0.0
