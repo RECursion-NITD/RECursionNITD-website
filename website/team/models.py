@@ -49,3 +49,31 @@ class Members(models.Model):
         ordering = ['-created_at']
         db_table = 'members'
         verbose_name_plural = 'Members'
+
+
+def banner_file_name(instance, filename):
+    return build_upload_path('images', 'teamheader')
+
+
+class TeamBanner(models.Model):
+    title = models.CharField(max_length=100, default='Team Header Banner')
+    image = models.ImageField(upload_to=banner_file_name)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return self.title
+
+    def save(self, *args, **kwargs):
+        process_image_upload(
+            self,
+            'image',
+            max_dim=1920,
+            stable_stem='teamheader',
+        )
+        super(TeamBanner, self).save(*args, **kwargs)
+
+    class Meta:
+        ordering = ['-updated_at', '-id']
+        verbose_name = 'Team Banner'
+        verbose_name_plural = 'Team Banners'
