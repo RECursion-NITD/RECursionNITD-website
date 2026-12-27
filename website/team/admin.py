@@ -10,3 +10,9 @@ class MembersAdmin(admin.ModelAdmin):
     list_filter = ('batch_year',)
     list_editable = ('designation',)
     list_display = ('__str__', 'designation', 'branch')
+
+
+@admin.register(TeamBanner)
+class TeamBannerAdmin(admin.ModelAdmin):
+    list_display = ('title', 'is_active', 'updated_at')
+    list_editable = ('is_active',)

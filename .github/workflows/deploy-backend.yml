@@ -59,7 +59,7 @@ jobs:
 
       - name: Run backend test suites
         working-directory: website
-        run: python manage.py test labs user_profile coding getting_started blog --verbosity=2
+        run: python manage.py test labs user_profile coding getting_started blog team --verbosity=2
 
   deploy:
     name: Deploy to AWS EC2 (dev-api)
@@ -92,6 +92,9 @@ jobs:
             ls -t /home/ubuntu/db_backups/db_*.sqlite3 | tail -n +6 | xargs -r rm -f
           fi
 
+          if [ "$BEFORE_SHA" != "$AFTER_SHA" ] && git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" | grep -q '^website/team/models.py$'; then
+            ../venv/bin/python manage.py makemigrations team --noinput
+          fi
           ../venv/bin/python manage.py migrate --noinput
 
           if [ "$BEFORE_SHA" != "$AFTER_SHA" ] && git diff --name-only "$BEFORE_SHA" "$AFTER_SHA" | grep -q 'seed_cs_core.py$'; then
